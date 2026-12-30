@@ -18,7 +18,15 @@ def exercise(p, audio, spoken):
     device = receive(p.stdout, b"R") or "cpu"
     print("Device", device)
     if sys.platform == "win32":
-        assert device in ("cuda", "cpu-unavailable", "cpu-setup", "cpu-parity", "cpu-speed", "cpu-device")
+        assert device in (
+            "cuda",
+            "cpu-unavailable",
+            "cpu-setup",
+            "cpu-parity",
+            "cpu-speed",
+            "cpu-device",
+            "cpu-model",
+        )
     send(b"V", bytes([8]))
     hints = phrases(FULL)
     send(b"D", hints)
@@ -36,6 +44,9 @@ def exercise(p, audio, spoken):
     send(b"F")
     final = receive(p.stdout, b"T")
     assert bool(drafts) == spoken and bool(final) == spoken
+    send(b"G")
+    usage = list(map(int, receive(p.stdout, b"G").split()))
+    assert len(usage) == 3 and (device == "cuda" or usage == [0, 0, 0])
     print("Live drafts", len(drafts), "final", repr(final))
     send(b"D", hints)
     pieces = []
@@ -66,6 +77,19 @@ if __name__ == "__main__":
         exercise(p, audio, len(sys.argv) > 1)
         assert p.wait(timeout=45) == 0
 
+    if len(sys.argv) > 1:
+        from benchmark import Trial, compare
+
+        trial = Trial()
+        trial.run(audio, phrases(FULL), 4, False)
+        events = list(iter(trial.events.get, ("done", None)))
+        assert not any(k == "skip" for k, _ in events), events
+        (reading,) = [v for k, v in events if k == "result"]
+        assert reading.raw and reading.seconds > 0
+        score = compare(
+            "На полях сражений мы не будем апать таверну. Сейчас лучше собрать триплет.", reading.raw
+        )
+        print("Mic test replay", reading.device, reading.speed, "WER", score.wer)
     # Exercise the actual Python transport and decoding in a long, bounded-memory job.
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "long.wav"

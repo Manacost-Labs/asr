@@ -46,6 +46,6 @@ def compile_ptx(source):
 
 if __name__ == "__main__":
     ptx = compile_ptx(Path("cuda/frontend.cu").read_bytes())
-    for kernel in (b"conv0", b"unfold", b"depth", b"linear"):
+    for kernel in b"conv0 unfold depth linear project resize_rows down combine position scores soft normalize gate weighted temporal recurrence prediction joint".split():
         assert b".entry " + kernel + b"(" in ptx
     Path(sys.argv[1]).write_bytes(ptx)

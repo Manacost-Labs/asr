@@ -52,6 +52,7 @@ from engine import (
     terms,
 )
 from learning import Rules, proposals
+from mic_test import MicTest
 from ui import (
     DIM,
     MINT,
@@ -73,6 +74,24 @@ APPLE_GPU = sys.platform == "darwin" and system_platform.machine() == "arm64"
 
 PAGES = ("Диктовка", "Карты", "Мои слова", "История", "Настройки", "Исправления", "Горячие клавиши")
 GLYPHS = ("mic", "cards", "book", "history", "settings", "learn", "key")
+
+
+GPU_MODES = ["Автовыбор", "Только CPU", "NVIDIA CUDA"]
+
+
+def gpu_mode(prefs):
+    default = GPU_MODES[0 if prefs.value("cuda", True, type=bool) else 1]
+    mode = prefs.value("gpu_mode", default)
+    return mode if mode in GPU_MODES else default
+
+
+def backend_for(prefs):
+    mode = gpu_mode(prefs)
+    return Backend(
+        metal=APPLE_GPU and prefs.value("metal", False, type=bool),
+        cuda=NVIDIA and mode != GPU_MODES[1],
+        force_cuda=NVIDIA and mode == GPU_MODES[2],
+    )
 
 
 def pretty(n):
@@ -186,14 +205,19 @@ class Window(QMainWindow):
         title.addWidget(label("VOICE", "brand"))
         brand.addLayout(title, 1)
         left.addLayout(brand)
-        left.addSpacing(32)
+        left.addSpacing(16)
         left.addWidget(label("   РАБОТА", "caption"))
         left.addSpacing(5)
         self.nav = [None] * len(PAGES)
         for i in (0, 3, 1, 2, 5, 6, 4):
             name = PAGES[i]
             if i == 1:
-                left.addSpacing(15)
+                self.test_btn = button("  Тест микрофона", self.test_mic, "voice", "nav")
+                self.test_btn.setEnabled(False)
+                self.test_btn.setToolTip("Проверить скорость и точность распознавания  ·  Ctrl+M")
+                self.test_btn.setIconSize(QSize(20, 20))
+                left.addWidget(self.test_btn)
+                left.addSpacing(12)
                 left.addWidget(label("   СЛОВАРЬ", "caption"))
             if i == 6:
                 left.addStretch()
@@ -205,7 +229,7 @@ class Window(QMainWindow):
         left.addSpacing(10)
         self.device_label = button("  Движок…", lambda: self.navigate(4), "cpu", "hardware", MINT)
         left.addWidget(self.device_label)
-        left.addWidget(label("   Версия 0.5   ·   Офлайн", "muted"))
+        left.addWidget(label("   Версия 0.6   ·   Офлайн", "muted"))
         area = box(None, False, 0, 17)
         area.setContentsMargins(30, 25, 30, 22)
         shell.addLayout(area, 1)
@@ -264,7 +288,10 @@ class Window(QMainWindow):
                 self.export() if self.stack.currentIndex() == 0 and self.phase in ("ready", "error") else None
             )
         )
+        self.test_shortcut = QShortcut(QKeySequence("Ctrl+M"), self)
+        self.test_shortcut.activated.connect(self.test_mic)
         self.refresh_devices()
+        self.set_phase("loading")
         geometry = self.prefs.value("window_geometry")
         if geometry:
             self.restoreGeometry(geometry)
@@ -600,16 +627,24 @@ class Window(QMainWindow):
             "Показывать речь по мере распознавания. Вставляется только итоговый текст.",
             self.show_preview,
         )
-        if APPLE_GPU or NVIDIA:
-            self.gpu = self.switch("cuda", True) if NVIDIA else self.switch("metal", False)
+        if NVIDIA:
+            self.gpu = Combo()
+            self.gpu.addItems(GPU_MODES)
+            self.gpu.setCurrentText(gpu_mode(self.prefs))
             self.gpu_hint = entry(
-                "NVIDIA CUDA  ·  автовыбор" if NVIDIA else "Metal  ·  экспериментально",
-                "Часть энкодера на GPU для длинных фрагментов. Изменения после перезапуска.",
+                "Ускорение распознавания",
+                "Автовыбор проверит скорость CUDA. Для сравнения на своей записи откройте «Тест микрофона».",
                 self.gpu,
             )
-            self.gpu.toggled.connect(
-                lambda: self.gpu_hint.setText("Перезапустите Manacost ASR, чтобы применить изменение.")
+            self.gpu.currentTextChanged.connect(self.change_gpu)
+        elif APPLE_GPU:
+            self.gpu = self.switch("metal", False)
+            self.gpu_hint = entry(
+                "Metal  ·  экспериментально",
+                "Часть энкодера на GPU для длинных фрагментов.",
+                self.gpu,
             )
+            self.gpu.toggled.connect(self.change_gpu)
         self.russian = self.switch("russian", True)
         entry(
             "Русская орфография",
@@ -1168,8 +1203,10 @@ class Window(QMainWindow):
         self.counter()
         live = phase == "recording"
         ready = phase == "ready"
+        self.test_btn.setEnabled(ready)
         self.state.setText(
             {
+                "loading": "Подготовка…",
                 "ready": "●  Готово",
                 "recording": "●  Запись",
                 "file": "Обработка файла…",
@@ -1243,9 +1280,32 @@ class Window(QMainWindow):
     def select_beam(self):
         self.backend.send(b"V", bytes([8 if self.quality.currentIndex() == 1 else 4]))
 
+    def change_gpu(self, mode):
+        if self.phase not in ("ready", "error"):
+            return
+        if NVIDIA:
+            self.prefs.setValue("gpu_mode", mode)
+        self.set_phase("loading")
+        self.device_label.setText("  Проверка…")
+        self.gpu_hint.setText("Загружаем движок…")
+        self.backend.close()
+        self.backend = backend_for(self.prefs)
+        self.capture = Capture(self.backend.send)
+
+    def test_mic(self):
+        if self.phase != "ready" or QApplication.activeModalWidget():
+            return
+        dialog = MicTest(self, NVIDIA)
+        if dialog.exec() and NVIDIA and dialog.selection is not None:
+            self.gpu.setCurrentIndex(2 if dialog.selection else 1)
+        dialog.deleteLater()
+
     def current_hints(self):
+        return self.hints_for(self.active_profile)
+
+    def hints_for(self, profile):
         learned = [b for a, b in self.rules.rows] if self.use_rules.isChecked() else []
-        return phrases(self.active_profile, self.personal_text, learned)
+        return phrases(profile, self.personal_text, learned)
 
     def import_audio(self, path):
         if self.phase != "ready":
@@ -1354,6 +1414,17 @@ class Window(QMainWindow):
         if self.bubble.isVisible():
             self.bubble.display("Распознаю…")
 
+    def corrected(self, text, profile, applied):
+        if self.russian.isChecked() and profile != PLAIN:
+            text = format_russian(text)
+        if self.normalize.isChecked() and profile not in (PLAIN, RUSSIAN):
+            text = format_bg(text)
+        if profile in (FULL, BG) and self.fix_names.isChecked():
+            text = catalog.restore_names(text, "battlegrounds" if profile == BG else None)
+        if profile != PLAIN and self.use_rules.isChecked():
+            text = self.rules.apply(text, applied)
+        return text
+
     def result(self, text, file_seconds=None):
         if self.phase != "processing":
             return
@@ -1366,15 +1437,8 @@ class Window(QMainWindow):
         previous = self.editor.toPlainText() if self.append_mode.isChecked() else ""
         prefix = previous.rstrip() + "\n\n" if previous.strip() else ""
         self.raw_text = prefix + text
-        if self.russian.isChecked() and self.active_profile != PLAIN:
-            text = format_russian(text)
-        if self.normalize.isChecked() and self.active_profile not in (PLAIN, RUSSIAN):
-            text = format_bg(text)
-        if self.active_profile in (FULL, BG) and self.fix_names.isChecked():
-            text = catalog.restore_names(text, "battlegrounds" if self.active_profile == BG else None)
         self.applied = []
-        if self.active_profile != PLAIN and self.use_rules.isChecked():
-            text = self.rules.apply(text, self.applied)
+        text = self.corrected(text, self.active_profile, self.applied)
         self.baseline = prefix + text
         self.editor.setPlainText(self.baseline)
         if prefix:
@@ -1425,14 +1489,19 @@ class Window(QMainWindow):
                         self.show_draft(text)
             elif kind.startswith("file_"):
                 self.file_event(kind, value)
+            elif kind == "device_failed" and NVIDIA:
+                self.device_label.setText("  TinyASR  ·  CPU")
+                self.gpu_hint.setText("Ошибка CUDA. Движок перешёл на CPU. Для повтора переключите режим.")
             elif kind == "ready":
                 self.device_label.setText(
                     "  " + {"cuda": "NVIDIA CUDA", "metal": "Metal + CPU"}.get(value, "TinyASR  ·  CPU")
                 )
-                if (APPLE_GPU or NVIDIA) and value:
+                if APPLE_GPU or NVIDIA:
                     backend = "CUDA" if NVIDIA else "Metal"
                     desc = {
-                        "cuda": "Проверка пройдена. CUDA включена для длинных фрагментов.",
+                        "": "Используется CPU. Сравнить скорость можно в разделе «Тест микрофона».",
+                        "cpu-model": "Эта модель не поддерживает CUDA. Используется CPU.",
+                        "cuda": "Энкодер и нейросетевые слои декодера работают на NVIDIA. Черновики и поиск по словарю — на CPU.",
                         "metal": "Проверка пройдена. Metal включён для длинных фрагментов.",
                         "cpu-setup": "Не удалось загрузить GPU. Используется CPU. Проверьте драйвер видеокарты.",
                         "cpu-unavailable": f"{backend} недоступен. Используется CPU.",
@@ -1510,13 +1579,7 @@ if __name__ == "__main__":
     else:
         app = application()
         prefs = QSettings("Manacost", "ASR")
-        root = Window(
-            Backend(
-                metal=APPLE_GPU and prefs.value("metal", False, type=bool),
-                cuda=NVIDIA and prefs.value("cuda", True, type=bool),
-            ),
-            prefs,
-        )
+        root = Window(backend_for(prefs), prefs)
         app.aboutToQuit.connect(root.shutdown)
         root.show()
         sys.exit(app.exec())

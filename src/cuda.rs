@@ -209,7 +209,7 @@ pub fn install(m:&mut Models,path:&Path,always:bool)->&'static str{
         let now=Instant::now();
         let Some(y)=layout.encoder(t).and_then(|p|dev.run(&p,&x)) else{return "cpu-device"};
         if t==512 && now.elapsed()<cpu{wins+=1;}
-        if !similar(&expected,&y,0.18){return "cpu-parity"}
+        if !similar(&expected,&y,0.10){return "cpu-parity"}
     }
     let (a,b,c,d)=m.decoder_check(layout.lang);
     for (name,x,expected) in [("predict",a,b),("joint",c,d)]{

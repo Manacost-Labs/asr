@@ -9,7 +9,9 @@ from unittest.mock import patch
 
 from PySide6.QtCore import QSettings
 
+from benchmark import Reading
 from desktop import PLAIN, Window, application
+from mic_test import MicTest
 from tests.test_desktop import FakeMic
 
 
@@ -62,7 +64,8 @@ def check():
     ):
         path = Path(folder)
         prefs = QSettings(str(path / "settings.ini"), QSettings.IniFormat)
-        w = Window(Stub(), prefs, Desktop, path / "words.txt")
+        with patch("desktop.NVIDIA", True):
+            w = Window(Stub(), prefs, Desktop, path / "words.txt")
         w.show()
         app.processEvents()
         w.poll()
@@ -234,6 +237,40 @@ def check():
         assert app.clipboard().text() == "На полях сражений нужно опать таверну."
         w.clear()
         assert not w.compare_btn.isVisible()
+        previous = w.editor.toPlainText(), list(w.session), app.clipboard().text(), list(w.native.pastes)
+        assert w.test_btn.isEnabled()
+        dialog = MicTest(w, True)
+        dialog.setModal(True)
+        dialog.show()
+        app.processEvents()
+        w.hotkey("down")
+        assert w.phase == "ready"
+        dialog.sample.setPlainText("Апать таверну")
+        dialog.record.click()
+        assert dialog.capture.active and not dialog.device.isEnabled()
+        dialog.capture.device.chunks.send(array("h", [2000] * 16000))
+        with patch("benchmark.Trial.start") as start:
+            dialog.record.click()
+            start.assert_called_once()
+            assert start.call_args.args[2:] == (8, True)
+        for name, elapsed in [("CPU", 1), ("NVIDIA CUDA", 0.3)]:
+            dialog.trial.events.put(("result", Reading(name, "Апать таверну", elapsed, 1, 1, 1)))
+        dialog.trial.events.put(("done", None))
+        dialog.poll()
+        assert dialog.chosen is True and "WER 0.0%" in dialog.report
+        dialog.sample.setPlainText("Не апать таверну")
+        assert "пропуск «не»" in dialog.report
+        dialog.apply.click()
+        assert dialog.selection is True and not dialog.audio and not dialog.buf
+        assert previous == (w.editor.toPlainText(), w.session, app.clipboard().text(), w.native.pastes)
+        QTimer.singleShot(20, lambda: app.activeModalWidget().reject())
+        w.test_btn.click()
+        with patch("desktop.NVIDIA", True), patch("desktop.backend_for", return_value=Stub()):
+            w.gpu.setCurrentText("NVIDIA CUDA")
+            assert w.phase == "loading" and not w.test_btn.isEnabled()
+            assert prefs.value("gpu_mode") == "NVIDIA CUDA"
+        w.poll()
+        assert w.phase == "ready"
         w.shutdown()
         w.close()
 

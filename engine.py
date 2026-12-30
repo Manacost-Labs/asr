@@ -121,12 +121,13 @@ def transcribe_file(path, hints, stop, exchange, progress):
 
 
 class Backend:
-    def __init__(self, metal=False, cuda=False):
+    def __init__(self, metal=False, cuda=False, force_cuda=False):
         self.commands = queue.SimpleQueue()
         self.events = queue.SimpleQueue()
         self.process = None
         self.metal = metal
         self.cuda = cuda
+        self.force_cuda = force_cuda
         self.closing = threading.Event()
         self.stop_file = threading.Event()
         threading.Thread(target=self.run, daemon=True).start()
@@ -151,7 +152,7 @@ class Backend:
                 raise RuntimeError("Движок не найден. Выполните cargo build --release.")
             args = [WORKER, ROOT / "models"]
             if self.cuda and sys.platform == "win32":
-                args.append("--cuda")
+                args.append("--cuda-test" if self.force_cuda else "--cuda")
             elif self.metal:
                 args.append("--metal")
             with subprocess.Popen(
@@ -172,7 +173,8 @@ class Backend:
                         return receive(p.stdout, b"L")
 
                 try:
-                    self.events.put(("ready", receive(p.stdout, b"R")))
+                    device = receive(p.stdout, b"R")
+                    self.events.put(("ready", device))
                     while not self.closing.is_set():
                         code, data = self.commands.get()
                         if code == b"Q":
@@ -196,6 +198,11 @@ class Backend:
                             write_frame(p.stdin, code, data)
                             if code == b"F":
                                 self.events.put(("text", receive(p.stdout, b"T")))
+                        if device == "cuda" and code in (b"F", b"D"):
+                            write_frame(p.stdin, b"G")
+                            if receive(p.stdout, b"G").split()[-1] == "1":
+                                device = "cpu"
+                                self.events.put(("device_failed", None))
                 finally:
                     if p.poll() is None:
                         p.terminate()

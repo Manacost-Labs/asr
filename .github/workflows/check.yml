@@ -50,6 +50,8 @@ jobs:
           sox /tmp/ru.wav -r 16000 -b 16 -c 1 /tmp/input.wav
           python tools/smoke.py /tmp/input.wav
           python -m tools.stream_check /tmp/input.wav
+          sox /tmp/input.wav -t raw -e signed-integer -b 16 -L /tmp/ru.pcm
+          MANACOST_VALIDATE=1 MANACOST_PCM=/tmp/ru.pcm cargo test --release --lib russian_speech_replay -- --ignored --nocapture
           python -m tools.speech_eval
       - name: Build a self-contained desktop preview
         if: runner.os != 'Linux' && github.event_name == 'push'
