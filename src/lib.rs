@@ -4,6 +4,10 @@ use std::path::Path;
 mod metal;
 #[cfg(all(windows,target_arch="x86_64"))]
 mod cuda;
+#[cfg(all(test,validate_cuda))]
+mod graph;
+#[cfg(all(test,validate_cuda))]
+mod validate;
 #[cfg(any(all(target_os="macos",target_arch="aarch64"),all(windows,target_arch="x86_64")))]
 mod gpu;
 use tinyasr::{Event, Models, Options, Session, Word};
@@ -148,13 +152,6 @@ mod tests {
         assert_eq!(weights.iter().map(Vec::len).collect::<Vec<_>>(),
             [72,8,32*72,32,128*288,128,128*49,128,hidden*128,hidden,128*hidden,128]);
         let models=Models::load_file(&model,path.join("silero_vad.onnx")).unwrap();
-        let graph=models.network(&model,"ru").unwrap();
-        println!("Model config {:?} ids {}",graph.config,graph.ids.len());
-        for (k,v) in &graph.weights {
-            if !k.starts_with("encoder.encoders.") || k.starts_with("encoder.encoders.0.layers.0.") {
-                println!("Tensor {} {}",k,v.len());
-            }
-        }
         for t in [481, 512] {
             let input=vec![0.25;t*80];
             let out=models.reference_front(&input,t).unwrap();

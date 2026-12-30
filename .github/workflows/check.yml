@@ -33,6 +33,8 @@ jobs:
         run: python -m tools.native_smoke
       - run: python tools/prepare.py
       - run: cargo test --release -- --nocapture
+        env:
+          MANACOST_VALIDATE: "1"
       - run: cargo build --release
       - run: python tools/smoke.py
       - run: python -m tools.stream_check
