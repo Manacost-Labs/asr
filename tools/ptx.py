@@ -17,6 +17,8 @@ def compile_ptx(source):
     path = Path(wheel.locate_file(library)).resolve()
     if os.name == "nt":
         dll_dir = os.add_dll_directory(str(path.parent))
+        # NVRTC itself uses LoadLibrary without the search flags used by ctypes.
+        builtins = c.CDLL(str(next(path.parent.glob("nvrtc-builtins64_*.dll"))))
     nv = c.CDLL(str(path))
     program = c.c_void_p()
     if nv.nvrtcCreateProgram(c.byref(program), source, b"frontend.cu", 0, None, None):
@@ -38,6 +40,7 @@ def compile_ptx(source):
     finally:
         nv.nvrtcDestroyProgram(c.byref(program))
         if os.name == "nt":
+            del builtins
             dll_dir.close()
 
 
