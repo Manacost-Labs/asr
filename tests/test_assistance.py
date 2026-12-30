@@ -5,7 +5,7 @@ from pathlib import Path
 import catalog
 from bg_text import format_bg
 from engine import FULL, PLAIN, phrases
-from learning import Rules, changes
+from learning import Rules, changes, proposals
 
 
 class SearchTests(unittest.TestCase):
@@ -29,6 +29,12 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(catalog.by_ear(query), (catalog.search(query), 0))
         self.assertTrue(
             all(h[3] == "battlegrounds" for h in catalog.by_ear("бран бронзабород", "battlegrounds")[0])
+        )
+
+    def test_battlegrounds_filter(self):
+        self.assertEqual(
+            catalog.restore_names("тит ривэндер и император тауриссан", "battlegrounds"),
+            "Тит Ривендер и император тауриссан",
         )
 
     def test_name_repair(self):
@@ -101,6 +107,15 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(reloaded.apply("дай вить"), "нырнуть")
         reloaded.remove("дай вить")
         self.assertEqual(Rules(self.path).apply("дай вить"), "дай вить")
+
+    def test_revision(self):
+        self.rules.add([("фирма макс", "Максим")])
+        applied = []
+        first = self.rules.apply("Рядом фирма макс.", applied)
+        self.assertEqual(first, "Рядом Максим.")
+        self.rules.add(proposals(first, "Рядом Максима.", applied))
+        self.assertEqual(self.rules.apply("Рядом фирма макс."), "Рядом Максима.")
+        self.assertEqual(len(self.rules.rows), 1)
 
     def test_protection(self):
         for a, b in (

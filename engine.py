@@ -18,9 +18,10 @@ PROGRAM = "voice.exe" if os.name == "nt" else "voice"
 WORKER = ROOT / PROGRAM if getattr(sys, "frozen", False) else ROOT / "target/release" / PROGRAM
 FULL = "Весь Hearthstone"
 PLAIN = "Без подсказок"
+BG = "Поля сражений · 454"
 PROFILES = {
     FULL: "bg_full.json",
-    "Поля сражений · 454": "bg_full.json",
+    BG: "bg_full.json",
     "Базовый · 64": "bg_core_64.json",
     "Без подсказок": None,
 }

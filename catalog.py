@@ -144,11 +144,13 @@ def by_ear(query, category=None):
     return combined, len(extra)
 
 
-@lru_cache(maxsize=1)
-def proper_names():
+@lru_cache(maxsize=2)
+def proper_names(category=None):
     result = {}
     for key, values in sounds().items():
         # A unique, multi-part proper name only. Don't substitute common single words.
+        if category and not any(row[-1] == category for row in values):
+            continue
         names = {row[1] for row in values}
         if len(names) != 1 or len(key) < 8:
             continue
@@ -158,8 +160,8 @@ def proper_names():
     return result
 
 
-def restore_names(text):
-    names = proper_names()
+def restore_names(text, category=None):
+    names = proper_names(category)
     parts = list(re.finditer(r"\b[а-яёА-ЯЁ]+\b", text))
     start = 0
     out = []

@@ -103,7 +103,7 @@ class Rules:
     def remove(self, before):
         self.write([r for r in self.rows if key(r[0]) != key(before)])
 
-    def apply(self, text):
+    def apply(self, text, applied=None):
         if not self.lookup:
             return text
         tokens = list(TOKEN.finditer(text))
@@ -119,9 +119,30 @@ class Rules:
                     continue
                 replacement = self.lookup.get(key(segment))
                 if replacement:
+                    if applied is not None:
+                        applied.append((" ".join(segment.split()), replacement))
                     if segment[0].isupper() and replacement[0].islower():
                         replacement = replacement[0].upper() + replacement[1:]
                     out.extend([text[start : tok.start()], replacement])
                     start = end
                     break
         return "".join(out) + text[start:]
+
+
+def proposals(source, edited, applied):
+    """Update an earlier correction at its source instead of chaining two substitutions."""
+    result = changes(source, edited)
+    if not applied:
+        return result
+    targets = {}
+    for original, replacement in applied:
+        targets.setdefault(key(replacement), set()).add(original)
+    pairs = []
+    for before, after in result:
+        original = targets.get(key(before), set())
+        if len(original) == 1 and key(source).count(key(before)) == 1:
+            raw = next(iter(original))
+            if key(raw) != key(after):
+                before = raw
+        pairs.append((before, after))
+    return pairs

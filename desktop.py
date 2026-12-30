@@ -36,6 +36,7 @@ import native
 from bg_text import format_bg
 from controls import QuickBar, Review
 from engine import (
+    BG,
     FULL,
     LIMIT,
     PERSONAL,
@@ -47,7 +48,7 @@ from engine import (
     phrases,
     terms,
 )
-from learning import Rules, changes
+from learning import Rules, proposals
 from ui import (
     DIM,
     MINT,
@@ -137,6 +138,7 @@ class Window(QMainWindow):
         self.prefs = prefs if prefs is not None else QSettings("Manacost", "ASR")
         self.personal = personal
         self.rules = Rules(personal.with_name("corrections.json"))
+        self.applied = []
         self.baseline = ""
         self.pick = None
         self.capture = Capture(backend.send)
@@ -347,6 +349,7 @@ class Window(QMainWindow):
         self.query.setPlaceholderText("Название на русском или английском, ID")
         self.query.setClearButtonEnabled(True)
         self.query.setMaxLength(100)
+        self.query.returnPressed.connect(self.confirm_card)
         line.addWidget(self.query, 1)
         self.phonetic = self.switch("phonetic", True)
         line.addWidget(self.phonetic)
@@ -366,7 +369,7 @@ class Window(QMainWindow):
         for i, width in ((2, 78), (3, 144)):
             header.setSectionResizeMode(i, QHeaderView.Fixed)
             header.resizeSection(i, width)
-        self.table.doubleClicked.connect(self.copy_card)
+        self.table.doubleClicked.connect(self.confirm_card)
         inside.addWidget(self.table, 1)
         foot = box(None, True)
         self.found = label("", "dim")
@@ -468,7 +471,7 @@ class Window(QMainWindow):
         self.fix_names = self.switch("names", True)
         entry(
             "Названия карт",
-            "В профиле «Весь Hearthstone» исправлять близкие по звучанию составные имена.",
+            "Исправлять составные имена в профилях «Весь Hearthstone» и «Поля сражений».",
             self.fix_names,
         )
         entry(
@@ -594,12 +597,13 @@ class Window(QMainWindow):
             self.after.clear()
 
     def learn(self):
-        pairs = changes(self.baseline, self.editor.toPlainText())
+        pairs = proposals(self.baseline, self.editor.toPlainText(), self.applied)
         if not pairs:
             self.note.setText("Подходящих замен нет. Можно добавить словосочетание вручную в «Исправлениях».")
             return
         review = Review(self, pairs)
         if review.exec() and self.save_rules(review.selected()):
+            self.applied = review.selected()
             self.baseline = self.editor.toPlainText()
             self.counter()
         review.deleteLater()
@@ -649,6 +653,9 @@ class Window(QMainWindow):
         page.addStretch()
 
     def navigate(self, index):
+        if index != 1:
+            self.pick = None
+            self.use_card.hide()
         self.stack.setCurrentIndex(index)
         self.page_title.setText(PAGES[index])
         for i, b in enumerate(self.nav):
@@ -670,6 +677,15 @@ class Window(QMainWindow):
         self.navigate(1)
         self.query.selectAll()
 
+    def confirm_card(self):
+        if self.search_timer.isActive():
+            self.search_timer.stop()
+            self.search()
+        if self.pick:
+            self.replace_card()
+        else:
+            self.copy_card()
+
     def replace_card(self):
         name = self.selected(self.table, self.cards, 0)
         if not name or not self.pick:
@@ -685,6 +701,7 @@ class Window(QMainWindow):
         self.note.setText("Название заменено. Чтобы сохранить замену, нажмите «Запомнить правки».")
 
     def search(self):
+        self.search_timer.stop()
         query, group = self.query.text(), self.group.currentData()
         if self.phonetic.isChecked():
             rows, extra = catalog.by_ear(query, group)
@@ -761,6 +778,7 @@ class Window(QMainWindow):
     def reopen(self):
         text = self.selected(self.log, self.logmodel, 2)
         if text:
+            self.applied = []
             self.baseline = text
             self.editor.setPlainText(text)
             self.navigate(0)
@@ -783,7 +801,7 @@ class Window(QMainWindow):
         self.count.setText(f"{pretty(n)} {tail}")
         self.copy_btn.setEnabled(bool(n))
         editable = bool(n and self.baseline and self.editor.toPlainText() != self.baseline)
-        self.learn_btn.setEnabled(editable)
+        self.learn_btn.setEnabled(editable and self.phase == "ready")
 
     def copy_text(self, text):
         if not text:
@@ -800,6 +818,7 @@ class Window(QMainWindow):
         self.copy_text(self.editor.toPlainText())
 
     def clear(self):
+        self.applied = []
         self.baseline = ""
         self.editor.clear()
 
@@ -983,6 +1002,7 @@ class Window(QMainWindow):
     def set_phase(self, phase):
         self.phase = phase
         self.bar.set_phase(phase)
+        self.counter()
         live = phase == "recording"
         ready = phase == "ready"
         self.state.setText(
@@ -1076,10 +1096,11 @@ class Window(QMainWindow):
             return
         if self.normalize.isChecked() and self.active_profile != PLAIN:
             text = format_bg(text)
-        if self.active_profile == FULL and self.fix_names.isChecked():
-            text = catalog.restore_names(text)
+        if self.active_profile in (FULL, BG) and self.fix_names.isChecked():
+            text = catalog.restore_names(text, "battlegrounds" if self.active_profile == BG else None)
+        self.applied = []
         if self.active_profile != PLAIN and self.use_rules.isChecked():
-            text = self.rules.apply(text)
+            text = self.rules.apply(text, self.applied)
         self.baseline = text
         self.editor.setPlainText(text)
         if self.keep.isChecked():
