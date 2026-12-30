@@ -36,6 +36,10 @@ def main():
         assert op == b"T" and len(out) >= 5 + n
         text = out[5:5+n].decode("utf-8")
         print(size, repr(text))
+        if text and size:
+            sys.path.insert(0, str(ROOT))
+            from bg_text import format_bg
+            print("Desktop", size, repr(format_bg(text)))
         assert bool(text.strip()) == (len(sys.argv) > 1)
         out = out[5+n:]
     assert not out

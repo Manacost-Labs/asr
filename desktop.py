@@ -11,6 +11,7 @@ import threading
 import time
 import tkinter as tk
 from tkinter import ttk
+from bg_text import format_bg
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 PROGRAM = "voice.exe" if os.name == "nt" else "voice"
@@ -167,6 +168,7 @@ class Window:
         self.pending = None
         self.profile = tk.StringVar(value=next(iter(PROFILES)))
         self.copy_after = tk.BooleanVar(value=False)
+        self.normalize = tk.BooleanVar(value=True)
         root.title("Manacost ASR")
         root.geometry("610x510")
         root.minsize(500, 440)
@@ -205,7 +207,10 @@ class Window:
         self.button.bind("<ButtonPress-1>", lambda e: self.start("mouse"))
         self.button.bind("<ButtonRelease-1>", lambda e: self.release("mouse"))
         ttk.Button(actions, text="Копировать", command=self.copy).pack(side="right", ipady=6)
-        ttk.Checkbutton(box, text="Копировать после записи", variable=self.copy_after).pack(anchor="w", pady=(12,6))
+        options = tk.Frame(box, bg=BG)
+        options.pack(fill="x", pady=(12,6))
+        ttk.Checkbutton(options, text="Копировать после записи", variable=self.copy_after).pack(side="left")
+        ttk.Checkbutton(options, text="Правки БГ", variable=self.normalize).pack(side="right")
         label(box, "F8  •  держите для записи в этом окне      Esc  •  отмена", 10, MUTED).pack(fill="x")
         root.bind("<KeyPress-F8>", lambda e: self.start("keyboard"))
         root.bind("<KeyRelease-F8>", lambda e: self.queue_release())
@@ -258,6 +263,9 @@ class Window:
         try:
             personal = PERSONAL.read_text(encoding="utf-8") if PERSONAL.exists() else ""
             self.capture.start(phrases(self.profile.get(), personal))
+        except ValueError as e:
+            self.status.config(text=str(e))
+            return
         except Exception as e:
             self.status.config(text=f"Проверьте доступ к микрофону. {e}")
             return
@@ -275,6 +283,8 @@ class Window:
     def release(self, key, cancel=False):
         if self.phase != "recording" or self.key != key:
             return
+        if self.pending is not None:
+            self.root.after_cancel(self.pending)
         self.key = self.pending = None
         try:
             submit = self.capture.stop(cancel)
@@ -310,6 +320,8 @@ class Window:
             elif kind == "text":
                 self.ready("Готово" if value else "Речь не обнаружена")
                 if value:
+                    if self.normalize.get() and PROFILES[self.profile.get()]:
+                        value = format_bg(value)
                     self.editor.delete("1.0","end")
                     self.editor.insert("1.0", value)
                     if self.copy_after.get():
@@ -337,7 +349,24 @@ class Window:
             self.root.destroy()
 
 
+def bundle_check():
+    """Exercise all bundled resources without creating an audio device."""
+    import miniaudio
+    assert miniaudio.CaptureDevice
+    hints = phrases(next(iter(PROFILES)))
+    wire = (struct.pack("<cI", b"S", len(hints)) + hints +
+            struct.pack("<cI", b"A", 16000) + bytes(16000) +
+            struct.pack("<cI", b"F", 0) + struct.pack("<cI", b"Q", 0))
+    data = subprocess.run([WORKER, ROOT / "models"], input=wire, stdout=subprocess.PIPE,
+                          timeout=60, check=True).stdout
+    if data != b"R" + bytes(4) + b"T" + bytes(4):
+        raise RuntimeError("Bundled engine failed to recognize silence")
+
+
 if __name__ == "__main__":
+    if "--check" in sys.argv:
+        bundle_check()
+        sys.exit(0)
     root = tk.Tk()
     Window(root, Backend())
     root.mainloop()

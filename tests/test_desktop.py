@@ -74,3 +74,12 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(phrases(none, "Бранн"), b"")
         with self.assertRaises(ValueError):
             phrases(basic, "\n".join(f"карта {i}" for i in range(59)))
+
+    def test_bg_typography(self):
+        from bg_text import format_bg
+        self.assertEqual(format_bg("На полях сражений мы не будем опать таверну."),
+                         "На Полях сражений мы не будем апать таверну.")
+        for line in ["Опять таверну закрыли.", "Дай Вите второй наушник.", "Не надо дайвить.",
+                     "Снова копать таверну?", "Не апай таверну.", "Опать в этом примере."]:
+            self.assertEqual(format_bg(line),line)
+        self.assertEqual(format_bg("Опать таверну?"),"Апать таверну?")

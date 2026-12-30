@@ -47,10 +47,12 @@ jobs:
           python -m PyInstaller --noconfirm packaging/ManacostASR.spec
           if [[ "$RUNNER_OS" == "macOS" ]]; then
             test -x dist/ManacostASR.app/Contents/MacOS/ManacostASR
+            dist/ManacostASR.app/Contents/MacOS/ManacostASR --check
             ditto -c -k --keepParent dist/ManacostASR.app dist/ManacostASR-macOS.zip
           else
             test -f dist/ManacostASR/ManacostASR.exe
             test -f dist/ManacostASR/_internal/voice.exe
+            dist/ManacostASR/ManacostASR.exe --check
           fi
       - uses: actions/upload-artifact@v4
         if: runner.os != 'Linux' && github.event_name == 'push'
