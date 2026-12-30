@@ -276,6 +276,10 @@ def bundle_check():
     """Exercise all bundled resources without creating an audio device."""
     import miniaudio
 
+    import context_lm
+
+    assert context_lm.model()
+    assert context_lm.correct("Бармин Боб предлагает драконов.") == "Бармен Боб предлагает драконов."
     assert miniaudio.CaptureDevice
     hints = phrases(next(iter(PROFILES)))
     wire = (

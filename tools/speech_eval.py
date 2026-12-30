@@ -1,12 +1,15 @@
 """Paired evaluation on synthetic Russian utterances. No local recordings or uploads."""
 
 import csv
+import statistics
 import subprocess
+import time
 from collections import Counter
 
 from piper import PiperVoice
 
 import catalog
+import context_lm
 from bg_text import format_bg, format_russian
 from engine import FULL, ROOT, WORKER, phrases, receive, write_frame
 from tools.check_bg import distance, found, tokens
@@ -16,6 +19,9 @@ def evaluate(dataset, beams):
     voice = PiperVoice.load("ru_RU-irina-medium.onnx")
     hints = phrases(FULL)
     totals = {}
+    latency = []
+    assert context_lm.model()
+    context_lm.vocabulary()
     groups = {}
     with open(ROOT / "data" / dataset, encoding="utf-8-sig") as f:
         rows = list(csv.reader(f, delimiter=";"))[1:]
@@ -55,12 +61,17 @@ def evaluate(dataset, beams):
                     write_frame(p.stdin, b"A", pcm[i : i + 1280])
                 write_frame(p.stdin, b"F")
                 raw = receive(p.stdout, b"T")
-                fixed = catalog.restore_names(format_bg(format_russian(raw)))
+                prior = catalog.restore_names(format_bg(format_russian(raw)))
+                start = time.perf_counter_ns()
+                fixed = context_lm.correct(prior)
+                latency.append((time.perf_counter_ns() - start) / 1e6)
+                if fixed != prior:
+                    print("Context delta", dataset, num, beam, repr(prior), repr(fixed))
                 print(dataset, "Pair", num, beam, repr(raw), repr(fixed), flush=True)
                 if group == "Контроль":
                     assert distance(ref, tokens(fixed)) <= distance(ref, tokens(raw)), (raw, fixed)
                 assert tokens(raw).count("не") == tokens(fixed).count("не")
-                for result, label in ((raw, "raw"), (fixed, "edited")):
+                for result, label in ((raw, "raw"), (prior, "rules"), (fixed, "edited")):
                     tally = totals.setdefault((beam, label), Counter())
                     hyp = tokens(result)
                     part = groups.setdefault((group, beam, label), Counter())
@@ -82,7 +93,15 @@ def evaluate(dataset, beams):
         print("Speech metrics", dataset, key, dict(counts))
         assert counts["words"] > 0 and counts["hits"] > 0
 
-    if dataset == "eval_ru_07.csv":
+    print(
+        "LM ms",
+        dataset,
+        "median",
+        statistics.median(latency),
+        "p95",
+        statistics.quantiles(latency, n=20, method="inclusive")[18],
+    )
+    if dataset == "eval_ru_08.csv":
         for key, counts in sorted(groups.items()):
             print("Fresh phrases", key, dict(counts))
 
@@ -90,3 +109,4 @@ def evaluate(dataset, beams):
 if __name__ == "__main__":
     evaluate("bg_test.csv", (4, 8))
     evaluate("eval_ru_07.csv", (4,))
+    evaluate("eval_ru_08.csv", (4,))
