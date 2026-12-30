@@ -44,7 +44,7 @@ macro_rules! driver {
 }
 
 driver! {
-    cuInit(u32), cuDeviceGet(*mut i32,i32),
+    cuInit(u32), cuDeviceGet(*mut i32,i32), cuDeviceGetName(*mut u8,i32,i32),
     cuCtxCreate_v2(*mut Handle,u32,i32), cuCtxDestroy_v2(Handle),
     cuCtxPushCurrent_v2(Handle), cuCtxPopCurrent_v2(*mut Handle),
     cuModuleLoadData(*mut Handle,*const c_void), cuModuleGetFunction(*mut Handle,Handle,*const u8),
@@ -66,6 +66,10 @@ use std::sync::{Mutex,atomic::{AtomicU64,AtomicBool,Ordering}};
 use std::{path::Path,time::Instant,collections::BTreeMap};
 use tinyasr::{Models,Accelerator};
 
+static ADAPTER:std::sync::OnceLock<String>=std::sync::OnceLock::new();
+pub fn adapter()->&'static str {
+    ADAPTER.get().map(String::as_str).unwrap_or("")
+}
 static ENCODED:AtomicU64=AtomicU64::new(0);
 static DECODED:AtomicU64=AtomicU64::new(0);
 static FAILED:AtomicBool=AtomicBool::new(false);
@@ -97,6 +101,11 @@ impl Device {
         unsafe{
             check((d.cuInit)(0))?;
             check((d.cuDeviceGet)(&mut dev,0))?;
+            let mut name=[0u8;256];
+            if (d.cuDeviceGetName)(name.as_mut_ptr(),name.len() as i32,dev)==0 {
+                let end=name.iter().position(|&b|b==0).unwrap_or(name.len());
+                let _=ADAPTER.set(String::from_utf8_lossy(&name[..end]).into_owned());
+            }
             check((d.cuCtxCreate_v2)(&mut ctx,0,dev))?;
             let mut s=Self{d,ctx,kernels:BTreeMap::new(),weights:0,scratch:0,capacity:0};
             check((s.d.cuModuleLoadData)(&mut module,ptx.as_ptr().cast()))?;

@@ -167,6 +167,11 @@ class Trial:
                                 ("skip", REASONS.get(status, "CUDA недоступна на этом компьютере."))
                             )
                             break
+                        if cuda:
+                            write_frame(p.stdin, b"I")
+                            adapter = receive(p.stdout, b"I")
+                            if adapter:
+                                device = adapter + " · CUDA"
                         write_frame(p.stdin, b"V", bytes([beam]))
                         transcribe(p, audio, hints, self.stopped)
                         times = []
@@ -178,7 +183,12 @@ class Trial:
                             elapsed = time.perf_counter() - start
                             end = self.usage(p)
                             enc, dec = end[0] - before[0], end[1] - before[1]
-                            if cuda and (end[2] or min(enc, dec) <= 0):
+                            if cuda and end[2]:
+                                self.events.put(
+                                    ("skip", "Ошибка CUDA во время обработки. Показан только замер CPU.")
+                                )
+                                return
+                            if cuda and min(enc, dec) <= 0:
                                 self.events.put(
                                     (
                                         "skip",

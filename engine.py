@@ -175,6 +175,11 @@ class Backend:
                 try:
                     device = receive(p.stdout, b"R")
                     self.events.put(("ready", device))
+                    if self.cuda:
+                        write_frame(p.stdin, b"I")
+                        name = receive(p.stdout, b"I")
+                        if name:
+                            self.events.put(("adapter", name))
                     while not self.closing.is_set():
                         code, data = self.commands.get()
                         if code == b"Q":

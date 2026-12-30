@@ -52,6 +52,13 @@ impl Engine {
         { "cpu-platform" }
     }
 
+    pub fn adapter(&self)->&'static str {
+        #[cfg(all(windows,target_arch="x86_64"))]
+        {cuda::adapter()}
+        #[cfg(not(all(windows,target_arch="x86_64")))]
+        {""}
+    }
+
     pub fn usage(&self)->String {
         #[cfg(all(windows,target_arch="x86_64"))]
         {cuda::usage()}

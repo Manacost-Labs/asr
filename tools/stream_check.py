@@ -16,7 +16,8 @@ def exercise(p, audio, spoken):
         p.stdin.flush()
 
     device = receive(p.stdout, b"R") or "cpu"
-    print("Device", device)
+    send(b"I")
+    print("Device", device, receive(p.stdout, b"I"))
     if sys.platform == "win32":
         assert device in (
             "cuda",

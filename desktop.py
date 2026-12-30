@@ -1286,6 +1286,7 @@ class Window(QMainWindow):
         if NVIDIA:
             self.prefs.setValue("gpu_mode", mode)
         self.set_phase("loading")
+        self.device_label.setToolTip("")
         self.device_label.setText("  Проверка…")
         self.gpu_hint.setText("Загружаем движок…")
         self.backend.close()
@@ -1489,6 +1490,9 @@ class Window(QMainWindow):
                         self.show_draft(text)
             elif kind.startswith("file_"):
                 self.file_event(kind, value)
+            elif kind == "adapter" and NVIDIA:
+                self.device_label.setToolTip(value)
+                self.gpu_hint.setText(value + "  ·  " + self.gpu_hint.text())
             elif kind == "device_failed" and NVIDIA:
                 self.device_label.setText("  TinyASR  ·  CPU")
                 self.gpu_hint.setText("Ошибка CUDA. Движок перешёл на CPU. Для повтора переключите режим.")

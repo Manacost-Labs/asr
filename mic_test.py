@@ -35,6 +35,7 @@ class MicTest(QDialog):
         self.chosen = None
         self.report = ""
         self.selection = None
+        self.player = None
         self.active_profile = owner.profile.currentText()
         layout = box(self, False, 22, 12)
         top = box(None, True)
@@ -84,6 +85,10 @@ class MicTest(QDialog):
         row.addWidget(self.record)
         row.addWidget(self.time)
         row.addWidget(self.level, 1)
+        self.listen = button(" Прослушать", self.playback, "play")
+        self.listen.setAutoDefault(False)
+        self.listen.setToolTip("Прослушать запись через системное устройство вывода")
+        row.addWidget(self.listen)
         row.addWidget(self.retry)
         row.addWidget(self.cancel)
         col.addLayout(row)
@@ -145,10 +150,15 @@ class MicTest(QDialog):
         live = self.capture.active
         busy = self.trial is not None
         ready = not live and not busy
-        self.device.setEnabled(ready)
+        playing = self.player is not None
+        self.listen.setVisible(ready and bool(self.audio))
+        self.listen.setText(" Остановить" if playing else " Прослушать")
+        self.listen.setIcon(icon("stop" if playing else "play"))
+        self.device.setEnabled(ready and not playing)
+        self.retry.setEnabled(not playing)
         self.example.setEnabled(ready)
         self.sample.setReadOnly(not ready)
-        self.record.setEnabled(not busy)
+        self.record.setEnabled(not busy and not playing)
         self.record.setText(
             " Завершить" if live else (" Записать заново" if self.audio else " Записать тест")
         )
@@ -160,6 +170,31 @@ class MicTest(QDialog):
         self.apply.setVisible(ready and self.chosen is not None)
         if self.chosen is not None:
             self.apply.setText("Использовать " + ("NVIDIA CUDA" if self.chosen else "CPU"))
+
+    def stop_player(self):
+        player, self.player = self.player, None
+        if player:
+            try:
+                player.close()
+            except Exception:
+                self.hint.setText("Не удалось закрыть аудиоустройство.")
+        self.controls()
+
+    def playback(self):
+        if self.player:
+            self.stop_player()
+            return
+        if not self.audio or self.trial or self.capture.active:
+            return
+        import miniaudio
+
+        try:
+            self.player = miniaudio.PlaybackDevice(nchannels=1, sample_rate=16000, buffersize_msec=40)
+            self.player.start(miniaudio.stream_raw_pcm_memory(self.audio, 1, 2))
+        except Exception as exc:
+            self.stop_player()
+            self.hint.setText(f"Ошибка воспроизведения. {exc}")
+        self.controls()
 
     def changed(self):
         if self.results and self.trial is None:
@@ -226,6 +261,8 @@ class MicTest(QDialog):
         self.trial.start(self.audio, hints, 8 if self.owner.quality.currentIndex() == 1 else 4, self.nvidia)
 
     def poll(self):
+        if self.player and not self.player.running:
+            self.stop_player()
         if self.capture.active:
             self.level.setValue(min(100, int(100 * self.capture.level**0.6)))
             self.time.setText("00:%02d" % (len(self.buf) // 32000))
@@ -266,7 +303,7 @@ class MicTest(QDialog):
             "Образец — " + reference,
         ]
         html = [
-            f'<span style="color:#b9c9de">{escape(self.signal)}   ·   Медиана трёх замеров   ·   × к реальному времени</span>'
+            f'<span style="color:#b9c9de">{escape(self.signal)}   ·   Медиана трёх замеров   ·   Скорость относительно длительности записи</span>'
         ]
         scores = []
         for r in self.results:
@@ -296,7 +333,19 @@ class MicTest(QDialog):
             self.chosen = recommend(*scores)
             if self.chosen is not None:
                 advice = "Для этой записи лучше " + ("NVIDIA CUDA" if self.chosen else "CPU") + ". "
-                advice += f"Отношение времени CPU к CUDA — {self.results[0].seconds / self.results[1].seconds:.2f}×."
+                a, b = self.results
+                if scores[0][1].wer != scores[1][1].wer:
+                    advice += "Меньше ошибок в тексте."
+                elif b.seconds < a.seconds * 0.95:
+                    advice += (
+                        f"Распознавание быстрее в {a.seconds / b.seconds:.2f} раза при той же доле ошибок."
+                    )
+                elif a.seconds < b.seconds * 0.95:
+                    advice += (
+                        f"Распознавание быстрее в {b.seconds / a.seconds:.2f} раза при той же доле ошибок."
+                    )
+                else:
+                    advice += "Скорость и доля ошибок сопоставимы."
         if self.warning:
             advice = (advice + " " + self.warning).strip()
         if not self.trial:
@@ -322,6 +371,7 @@ class MicTest(QDialog):
             self.accept()
 
     def abort(self):
+        self.stop_player()
         if self.trial:
             self.trial.stop()
         self.trial = None

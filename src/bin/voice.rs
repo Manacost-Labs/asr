@@ -33,6 +33,7 @@ fn run() -> Result<(), String> {
         let mut data = vec![0; n];
         input.read_exact(&mut data).map_err(|e| e.to_string())?;
         match header[0] {
+            b'I' if n==0 => send(b'I',engine.adapter().as_bytes())?,
             b'G' if n==0 => send(b'G',engine.usage().as_bytes())?,
             b'V' if active.is_none() && file.is_none() && matches!(data.as_slice(), [4] | [8]) => {
                 beam=data[0] as usize;

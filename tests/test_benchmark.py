@@ -42,6 +42,8 @@ class MicrophoneTest(TestCase):
         def process(status, counts):
             data = BytesIO()
             write_frame(data, b"R", status)
+            if status == b"cuda":
+                write_frame(data, b"I", b"NVIDIA Test")
             write_frame(data, b"T", b"warm")
             for n in range(3):
                 write_frame(data, b"G", b"1 1 0")
@@ -76,7 +78,8 @@ class MicrophoneTest(TestCase):
             self.assertEqual(any(k == "skip" for k, v in events), not success)
             if success:
                 self.assertEqual(
-                    cpu.__enter__.return_value.stdin.getvalue(), gpu.__enter__.return_value.stdin.getvalue()
+                    cpu.__enter__.return_value.stdin.getvalue(),
+                    gpu.__enter__.return_value.stdin.getvalue()[5:],
                 )
 
     def test_no_launch_after_cancel(self):

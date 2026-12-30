@@ -306,3 +306,5 @@ QPushButton#hardware:hover {background:#2a3848;}
 QPlainTextEdit#editor {font-size:18px;padding:6px 1px;}
 QComboBox {min-width:76px;}
 """
+
+PATHS["play"] = "M6 4l13 8L6 20z"

@@ -260,6 +260,14 @@ def check():
         assert dialog.chosen is True and "WER 0.0%" in dialog.report
         dialog.sample.setPlainText("Не апать таверну")
         assert "пропуск «не»" in dialog.report
+        with patch("miniaudio.PlaybackDevice") as device:
+            dialog.listen.click()
+            assert not dialog.record.isEnabled() and not dialog.retry.isEnabled()
+            stream = device.return_value.start.call_args.args[0]
+            assert bytes(stream.send(160)) == dialog.audio[:320]
+            dialog.listen.click()
+            device.return_value.close.assert_called_once()
+            assert dialog.record.isEnabled()
         dialog.apply.click()
         assert dialog.selection is True and not dialog.audio and not dialog.buf
         assert previous == (w.editor.toPlainText(), w.session, app.clipboard().text(), w.native.pastes)
