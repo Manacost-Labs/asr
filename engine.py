@@ -43,13 +43,15 @@ def terms(text):
     return result
 
 
-def phrases(profile, personal=""):
+def phrases(profile, personal="", learned=()):
     name = PROFILES[profile]
     if not name:
         return b""
     words = json.loads((ROOT / "data" / name).read_text(encoding="utf-8"))
     merged = {w.casefold(): w for w in words}
     merged.update(terms(personal))
+    for word in learned:
+        merged[word.casefold()] = word
     data = "\n".join(merged.values()).encode("utf-8")
     return all_hints(data) if profile == FULL else data
 

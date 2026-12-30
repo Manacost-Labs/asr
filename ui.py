@@ -273,3 +273,13 @@ QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}
 QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:none;}
 QToolTip {color:white;background:#202b3a;border:1px solid #38445b;padding:5px;}
 """
+
+PATHS["hide"] = "M5 8l7 7 7-7"
+PATHS["learn"] = "M5 4h14v16H5zM8 9h8M8 13h3M14 15l2 2 4-5"
+STYLE += """
+QDialog#review {background:#10141d;}
+QDialog#review QCheckBox {background:#1b2635;padding:12px;border-radius:8px;spacing:10px;}
+QDialog#review QCheckBox::indicator {width:15px;height:15px;border:1px solid #576d80;border-radius:5px;}
+QDialog#review QCheckBox::indicator:checked {background:#68eac2;border:3px solid #245047;width:11px;height:11px;}
+QPushButton#flat:disabled {background:transparent;}
+"""

@@ -1,16 +1,19 @@
 """Offline Hearthstone catalogue and TinyASR phrase encoding."""
-from functools import lru_cache
+
 import gzip
 import json
-from pathlib import Path
+import re
 import sys
+from collections import defaultdict
+from functools import lru_cache
+from pathlib import Path
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 GROUPS = {"cards": "Коллекция", "battlegrounds": "Поля сражений", "related": "Связанные"}
 
 
 def normalize(text):
-    return " ".join(text.casefold().replace("ё","е").replace("’","'").split())
+    return " ".join(text.casefold().replace("ё", "е").replace("’", "'").split())
 
 
 def spoken(text):
@@ -19,19 +22,19 @@ def spoken(text):
 
 @lru_cache(maxsize=1)
 def rows():
-    with gzip.open(ROOT / "data/cards.json.gz","rt", encoding="utf-8") as f:
+    with gzip.open(ROOT / "data/cards.json.gz", "rt", encoding="utf-8") as f:
         return json.load(f)
 
 
 @lru_cache(maxsize=1)
 def index():
-    return [(normalize(ru + " " + en), ru, en, str(dbf), group) for ru,en,dbf,group in rows()]
+    return [(normalize(ru + " " + en), ru, en, str(dbf), group) for ru, en, dbf, group in rows()]
 
 
 def search(query="", category=None):
     query = normalize(query)
     matches = []
-    for key,ru,en,num,g in index():
+    for key, ru, en, num, g in index():
         if category and g != category:
             continue
         if query.isdecimal():
@@ -39,17 +42,143 @@ def search(query="", category=None):
                 continue
         elif query not in key:
             continue
-        matches.append((ru,en,num,g))
+        matches.append((ru, en, num, g))
     if query:
-        matches.sort(key=lambda r: (query not in (normalize(r[0]),normalize(r[1])), not normalize(r[0]).startswith(query)))
+        matches.sort(
+            key=lambda r: (
+                query not in (normalize(r[0]), normalize(r[1])),
+                not normalize(r[0]).startswith(query),
+            )
+        )
     return matches
 
 
 @lru_cache(maxsize=1)
 def card_lines():
     # A leading tab selects the lower, capped weight in our TinyASR patch.
-    return "\n".join("\t"+s for s in dict.fromkeys(spoken(r[0]) for r in rows()))
+    return "\n".join("\t" + s for s in dict.fromkeys(spoken(r[0]) for r in rows()))
 
 
 def all_hints(core):
     return (core + b"\n" if core else b"") + card_lines().encode()
+
+
+# Approximate Russian pronunciation. Collapse spelling variants, not every vowel:
+# short queries remain useful and the index keeps distinct card names separate.
+
+LETTERS = str.maketrans("оыэяюёбвгджзщ", "аиеауа" + "пфктшсш", "ьъ")
+SOUND_PARTS = re.compile(r"[а-яё]+")
+REPEAT = re.compile(r"(.)\1+")
+
+
+def sound(text):
+    parts = "".join(SOUND_PARTS.findall(text.casefold()))
+    parts = parts.replace("тся", "ца").replace("дс", "ц").replace("тс", "ц")
+    return REPEAT.sub(r"\1", parts.translate(LETTERS))
+
+
+@lru_cache(maxsize=1)
+def sounds():
+    by_sound = defaultdict(list)
+    for row in index():
+        ru = row[1]
+        key = sound(ru)
+        if key:
+            by_sound[key].append(row)
+    return dict(by_sound)
+
+
+def near(a, b, limit):
+    """Bounded Levenshtein, including a fast path for one extra or missing sound."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    if a == b:
+        return 0
+    if limit == 0:
+        return 1
+    if len(a) > len(b):
+        a, b = b, a
+    start = 0
+    while start < len(a) and a[start] == b[start]:
+        start += 1
+    if start == len(a):
+        return len(b) - len(a)
+    if limit == 1:
+        return 1 if a[start + 1 if len(a) == len(b) else start :] == b[start + 1 :] else 2
+    a, b = a[start:], b[start:]
+    return 1 + min(near(a[1:], b[1:], limit - 1), near(a, b[1:], limit - 1), near(a[1:], b, limit - 1))
+
+
+def by_ear(query, category=None):
+    """Suggest card IDs grouped by name. Exact spelling and ID always stay first."""
+    hits = search(query, category)
+    if not re.fullmatch(r"[а-яёА-ЯЁ \-–'’.,!]+", query.strip()):
+        return hits, 0
+    q = sound(query)
+    if not 4 <= len(q) <= 60:
+        return hits, 0
+    exact = {h[2] for h in hits}
+    ranked = []
+    limit = 0 if len(q) < 5 else (1 if len(q) < 10 else 2)
+    for key, values in sounds().items():
+        if q in key:
+            score = (0 if q == key else 1, key.index(q) > 0, len(key))
+        elif abs(len(key) - len(q)) <= limit and limit:
+            # At least one of these disjoint parts must survive limit edits.
+            pieces = limit + 1
+            if not any(q[len(q) * i // pieces : len(q) * (i + 1) // pieces] in key for i in range(pieces)):
+                continue
+            edits = near(q, key, limit)
+            if edits > limit:
+                continue
+            score = (edits + 1, False, len(key))
+        else:
+            continue
+        for _, ru, en, num, g in values:
+            if num not in exact and (not category or g == category):
+                ranked.append((score, ru, en, num, g))
+    extra = [(ru, en, num, g) for _, ru, en, num, g in sorted(ranked)[:100]]
+    # A full spoken name such as "к тун" outranks incidental substrings.
+    combined = hits + extra
+    combined.sort(key=lambda r: 0 if normalize(r[0]) == normalize(query) else 1 if sound(r[0]) == q else 2)
+    return combined, len(extra)
+
+
+@lru_cache(maxsize=1)
+def proper_names():
+    result = {}
+    for key, values in sounds().items():
+        # A unique, multi-part proper name only. Don't substitute common single words.
+        names = {row[1] for row in values}
+        if len(names) != 1 or len(key) < 8:
+            continue
+        name = next(iter(names))
+        if re.fullmatch(r"[А-ЯЁ][а-яё]{2,}(?:[ -][А-ЯЁ][а-яё]{2,}){1,2}", name):
+            result[key] = name
+    return result
+
+
+def restore_names(text):
+    names = proper_names()
+    parts = list(re.finditer(r"\b[а-яёА-ЯЁ]+\b", text))
+    start = 0
+    out = []
+    for i, word in enumerate(parts):
+        if word.start() < start:
+            continue
+        for end in range(min(len(parts), i + 4), i + 1, -1):
+            segment = text[word.start() : parts[end - 1].end()]
+            if not re.fullmatch(r"[а-яёА-ЯЁ]+(?:[ -][а-яёА-ЯЁ]+)+", segment):
+                continue
+            if any(w.group().lower() in {"не", "ни", "нет", "без"} for w in parts[i:end]):
+                continue
+            name = names.get(sound(segment))
+            if name and len(name.split()) <= end - i:
+                # Final spelling must also be close: no changes based on sound alone.
+                a = re.sub("[ -]", "", name.lower())
+                b = re.sub("[ -]", "", segment.lower())
+                if near(a, b, 2) <= 2:
+                    out.extend([text[start : word.start()], name])
+                    start = parts[end - 1].end()
+                    break
+    return "".join(out) + text[start:]

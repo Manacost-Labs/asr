@@ -1,4 +1,4 @@
-"""One registered shortcut; never install a system-wide keyboard listener."""
+"""App-specific registered shortcuts; never install a system-wide keyboard listener."""
 
 import ctypes as c
 import os
@@ -7,7 +7,74 @@ from ctypes import wintypes as wt
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication, QTimer
 
-SHORTCUTS = ("Ctrl + Shift + Space", "F8", "F9", "Ctrl + Shift + R")
+# (Windows modifiers, Windows VK, macOS hardware key code, Carbon modifiers)
+CODES = {
+    "Ctrl + Shift + Space": (6, 32, 49, 4608),
+    "Ctrl + Alt + Space": (3, 32, 49, 6144),
+    "Ctrl + Shift + R": (6, 82, 15, 4608),
+    "Ctrl + Alt + V": (3, 86, 9, 6144),
+    "Ctrl + Alt + E": (3, 69, 14, 6144),
+    "Ctrl + Alt + K": (3, 75, 40, 6144),
+    "Ctrl + Alt + X": (3, 88, 7, 6144),
+    "Ctrl + Alt + C": (3, 67, 8, 6144),
+    "Ctrl + Alt + B": (3, 66, 11, 6144),
+    "Ctrl + Shift + F8": (6, 119, 100, 4608),
+    "Ctrl + Shift + F9": (6, 120, 101, 4608),
+    "F6": (0, 117, 97, 0),
+    "F7": (0, 118, 98, 0),
+    "F8": (0, 119, 100, 0),
+    "F9": (0, 120, 101, 0),
+    "F10": (0, 121, 109, 0),
+}
+SHORTCUTS = tuple(CODES)
+OFF = "Отключено"
+ACTIONS = {
+    "hold": ("Удерживать для записи", SHORTCUTS[0]),
+    "toggle": ("Начать / завершить", "Ctrl + Alt + Space"),
+    "paste": ("Вставить текст редактора", "Ctrl + Shift + F8"),
+    "edit": ("Открыть редактор", "Ctrl + Shift + F9"),
+    "search": ("Найти карту", OFF),
+    "cancel": ("Отменить диктовку", OFF),
+    "copy": ("Скопировать текст", OFF),
+    "bar": ("Показать / скрыть панель", OFF),
+}
+
+
+class Bindings:
+    def set_key(self, name):
+        errors = self.set_keys({"hold": name} if name else {})
+        if errors:
+            raise OSError(errors["hold"])
+
+    def set_keys(self, choices):
+        self.clear()
+        self.generation = getattr(self, "generation", 0) + 1
+        used = set()
+        errors = {}
+        for number, action in enumerate(ACTIONS, 1):
+            name = choices.get(action)
+            if not name or name == OFF:
+                continue
+            if name in used:
+                errors[action] = "Повтор сочетания. Выберите другое."
+            elif name not in CODES or not self.add(number, name):
+                errors[action] = "Сочетание занято. Выберите другое."
+            else:
+                used.add(name)
+        return errors
+
+    def dispatch(self, number, down):
+        if not (1 <= number <= len(ACTIONS)):
+            return
+        action = list(ACTIONS)[number - 1]
+        if action == "hold":
+            action = "down" if down else "up"
+        elif not down:
+            return
+        token = self.generation
+        QTimer.singleShot(0, lambda: self.callback(action) if token == self.generation else None)
+
+
 P = c.c_void_p
 U = c.c_uint32
 I = c.c_int32
@@ -19,7 +86,7 @@ def bind(lib, name, result, *args):
     return fn
 
 
-class Windows(QAbstractNativeEventFilter):
+class Windows(QAbstractNativeEventFilter, Bindings):
     def __init__(self, owner, callback):
         super().__init__()
         self.owner = int(owner.winId())
@@ -32,31 +99,38 @@ class Windows(QAbstractNativeEventFilter):
         self.thread = bind(lib, "GetWindowThreadProcessId", U, P, c.POINTER(U))
         self.details = bind(lib, "GetGUIThreadInfo", I, U, P)
         self.send = bind(lib, "SendInput", U, U, P, I)
-        self.active = self.held = False
+        self.bound = set()
+        self.held = False
         self.timer = QTimer(owner)
         self.timer.timeout.connect(self.check_release)
         QCoreApplication.instance().installNativeEventFilter(self)
 
-    def set_key(self, name):
-        if self.active:
-            self.unregister(self.owner, 0x4D41)
-        self.active = self.held = False
+    def clear(self):
+        for number in self.bound:
+            self.unregister(self.owner, 0x4D40 + number)
+        self.bound.clear()
+        self.held = False
         self.timer.stop()
-        if not name:
-            return
-        mods, self.vk = [(6, 32), (0, 119), (0, 120), (6, 82)][SHORTCUTS.index(name)]
-        if not self.register(self.owner, 0x4D41, 0x4000 | mods, self.vk):
-            raise OSError("Сочетание занято. Выберите другое.")
-        self.active = True
+
+    def add(self, number, name):
+        mods, vk, _, _ = CODES[name]
+        if not self.register(self.owner, 0x4D40 + number, 0x4000 | mods, vk):
+            return False
+        if number == 1:
+            self.vk = vk
+        self.bound.add(number)
+        return True
 
     def nativeEventFilter(self, kind, message):
-        if self.active and bytes(kind).startswith(b"windows"):
+        if self.bound and bytes(kind).startswith(b"windows"):
             msg = wt.MSG.from_address(int(message))
-            if msg.message == 0x0312 and msg.wParam == 0x4D41 and msg.hWnd == self.owner:
-                if not self.held:
-                    self.held = True
-                    self.timer.start(20)
-                    QTimer.singleShot(0, lambda: self.callback("down"))
+            number = msg.wParam - 0x4D40
+            if msg.message == 0x0312 and number in self.bound and msg.hWnd == self.owner:
+                if number != 1 or not self.held:
+                    if number == 1:
+                        self.held = True
+                        self.timer.start(20)
+                    self.dispatch(number, True)
                 return True, 0
         return False, 0
 
@@ -125,7 +199,7 @@ class Pair(c.Structure):
     _fields_ = [("kind", U), ("number", U)]
 
 
-class Mac:
+class Mac(Bindings):
     def __init__(self, owner, callback):
         def framework(name):
             return c.CDLL(f"/System/Library/Frameworks/{name}.framework/{name}")
@@ -149,7 +223,9 @@ class Mac:
         self.unregister = bind(carbon, "UnregisterEventHotKey", I, P)
         self.remove = bind(carbon, "RemoveEventHandler", I, P)
         self.dispatcher = bind(carbon, "GetEventDispatcherTarget", P)()
-        self.hot = P()
+        self.hot = {}
+        self.pressed = set()
+        self.callback = callback
         self.handler = P()
         kind = bind(carbon, "GetEventKind", U, P)
         code = int.from_bytes(b"keyb", "big")
@@ -165,8 +241,16 @@ class Mac:
                 or tag.kind != self.signature
             ):
                 return -9874
-            action = "down" if kind(event) == 5 else "up"
-            QTimer.singleShot(0, lambda: callback(action))
+            if tag.number not in self.hot:
+                return -9874
+            down = kind(event) == 5
+            if down:
+                if tag.number in self.pressed:
+                    return 0
+                self.pressed.add(tag.number)
+            else:
+                self.pressed.discard(tag.number)
+            self.dispatch(tag.number, down)
             return 0
 
         self.proc = callback_type(handle)
@@ -174,15 +258,19 @@ class Mac:
         if install(self.dispatcher, self.proc, 2, events, None, c.byref(self.handler)):
             raise OSError("Не удалось подключить сочетание клавиш macOS.")
 
-    def set_key(self, name):
-        if self.hot.value:
-            self.unregister(self.hot)
-            self.hot = P()
-        if not name:
-            return
-        key, mods = [(49, 4608), (100, 0), (101, 0), (15, 4608)][SHORTCUTS.index(name)]
-        if self.register(key, mods, Pair(self.signature, 1), self.dispatcher, 0, c.byref(self.hot)):
-            raise OSError("Сочетание занято. Выберите другое.")
+    def clear(self):
+        for handle in self.hot.values():
+            self.unregister(handle)
+        self.hot.clear()
+        self.pressed.clear()
+
+    def add(self, number, name):
+        _, _, key, mods = CODES[name]
+        handle = P()
+        if self.register(key, mods, Pair(self.signature, number), self.dispatcher, 0, c.byref(handle)):
+            return False
+        self.hot[number] = handle
+        return True
 
     def target(self):
         if not self.trusted():

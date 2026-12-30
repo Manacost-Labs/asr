@@ -32,9 +32,8 @@ class Desktop:
     def __init__(self, owner, callback):
         self.pastes = []
 
-    def set_key(self, name):
-        if name == "F9":
-            raise OSError("Занято")
+    def set_keys(self, choices):
+        return {"hold": "Занято"} if choices.get("hold") == "F9" else {}
 
     def target(self):
         return self.focus
@@ -123,6 +122,57 @@ def check():
         w.record.click()
         w.poll()
         assert w.phase == "ready" and not w.session and w.native.pastes == [17]
+        # Global toggle, panel controls and explicit paste with target re-check.
+        w.profile.setCurrentIndex(0)
+        w.autopaste.setChecked(True)
+        w.panel_btn.click()
+        assert w.bar.isVisible()
+        w.bar.buttons["toggle"].click()
+        w.capture.device.chunks.send(array("h", [120] * 8000))
+        w.hotkey("toggle")
+        w.poll()
+        assert w.native.pastes == [17, 18]
+        w.hotkey("toggle")
+        w.bar.buttons["cancel"].click()
+        assert w.phase == "ready" and not w.session
+        w.editor.setPlainText("Вставка номер два")
+        w.native.held = True
+        w.hotkey("paste")
+        w.native.focus = 19
+        w.native.held = False
+        w.poll()
+        assert w.native.pastes == [17, 18]
+        w.bar.buttons["paste"].click()
+        assert w.native.pastes == [17, 18, 19] and app.clipboard().text() == "Вставка номер два"
+        w.hotkey("edit")
+        w.baseline = "бран бронзабород"
+        w.editor.setPlainText(w.baseline)
+        w.editor.selectAll()
+        w.find_card()
+        assert w.cards.items[0][0] == "Бранн Бронзобород"
+        w.replace_card()
+        assert w.learn_btn.isEnabled() and w.editor.toPlainText() == "Бранн Бронзобород"
+        from PySide6.QtCore import QTimer
+
+        QTimer.singleShot(10, lambda: app.activeModalWidget().accept())
+        w.learn_btn.click()
+        assert w.rules.rows == [("бран бронзабород", "Бранн Бронзобород")]
+        w.fix_names.setChecked(False)
+        w.autopaste.setChecked(False)
+        w.set_phase("processing")
+        w.result("В таверне бран бронзабород.")
+        assert w.editor.toPlainText() == "В таверне Бранн Бронзобород."
+        w.profile.setCurrentText(PLAIN)
+        w.active_profile = PLAIN
+        w.set_phase("processing")
+        w.result("В таверне бран бронзабород.")
+        assert w.editor.toPlainText() == "В таверне бран бронзабород."
+        w.navigate(5)
+        w.rule_list.selectRow(0)
+        w.drop_rule()
+        assert not w.rules.rows
+        w.hotkey("bar")
+        assert not w.bar.isVisible()
         w.shutdown()
         w.close()
 
