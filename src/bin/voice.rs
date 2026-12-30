@@ -1,0 +1,46 @@
+//! Framed, local stdin/stdout protocol. The model stays loaded between sessions.
+//! Frame: one opcode, little-endian u32 payload size, then payload.
+use manacost_asr::Engine;
+use std::io::{self, Read, Write};
+
+fn run() -> Result<(), String> {
+    let dir = std::env::args_os().nth(1).ok_or("Pass the models directory")?;
+    let dir = std::path::Path::new(&dir);
+    let engine = Engine::load(dir.join("en-ru-uk.tzf"), dir.join("silero_vad.onnx"))?;
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    let mut active = None;
+    let mut send = |code: u8, data: &[u8]| -> Result<(), String> {
+        output.write_all(&[code])
+            .and_then(|_| output.write_all(&(data.len() as u32).to_le_bytes()))
+            .and_then(|_| output.write_all(data))
+            .and_then(|_| output.flush()).map_err(|e| e.to_string())
+    };
+    send(b'R', &[])?;
+    let mut header = [0; 5];
+    loop {
+        if input.read(&mut header[..1]).map_err(|e| e.to_string())? == 0 { break; }
+        input.read_exact(&mut header[1..]).map_err(|e| e.to_string())?;
+        let n = u32::from_le_bytes(header[1..].try_into().unwrap()) as usize;
+        if n > 131_072 { return Err("Oversized input frame".into()); }
+        let mut data = vec![0; n];
+        input.read_exact(&mut data).map_err(|e| e.to_string())?;
+        match header[0] {
+            b'S' if active.is_none() => {
+                let hints = std::str::from_utf8(&data).map_err(|e| e.to_string())?;
+                active = Some(engine.begin(hints, 0.5)?);
+            }
+            b'A' => active.as_mut().ok_or("No active session")?.push(&data)?,
+            b'F' if n == 0 => {
+                let result = active.take().ok_or("No active session")?.finish();
+                send(b'T', result.as_bytes())?;
+            }
+            b'X' if n == 0 => { active = None; }
+            b'Q' if n == 0 => break,
+            _ => return Err("Unexpected command".into()),
+        }
+    }
+    Ok(())
+}
+
+fn main() -> Result<(), String> { run() }

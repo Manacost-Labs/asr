@@ -18,3 +18,11 @@ jobs:
       - run: python3 tools/prepare.py
       - run: cargo test --release
       - run: cargo build --release
+      - run: python3 tools/smoke.py
+      - name: Synthetic Russian microphone stream
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends espeak-ng sox
+          espeak-ng -v ru -s 145 -w /tmp/ru.wav 'На полях сражений мы не будем апать таверну. Сейчас лучше собрать триплет.'
+          sox /tmp/ru.wav -r 16000 -b 16 -c 1 /tmp/input.wav
+          python3 tools/smoke.py /tmp/input.wav

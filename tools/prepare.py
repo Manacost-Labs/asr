@@ -20,7 +20,11 @@ def prepare():
             subprocess.run(["git", "init", "-q", src], check=True)
             def git(*args):
                 subprocess.run(["git", "-C", src, *args], check=True)
-            git("fetch", "--depth=1", "https://github.com/dkaraush/tinyasr.git", REV)
+            git("remote", "add", "origin", "https://github.com/dkaraush/tinyasr.git")
+            git("config", "core.autocrlf", "false")
+            git("sparse-checkout", "set", "--no-cone", "/src/", "/Cargo.toml", "/LICENSE",
+                "/README.md", "/models/en-ru-uk.tzf.gz", "/models/silero_vad.onnx.gz")
+            git("fetch", "--depth=1", "--filter=blob:none", "origin", REV)
             git("checkout", "--detach", REV)
             git("apply", "--check", PATCH)
             git("apply", PATCH)
@@ -31,14 +35,15 @@ def prepare():
     subprocess.run(["git", "-C", target, "apply", "--reverse", "--check", PATCH], check=True)
     models = ROOT / "models"
     models.mkdir(exist_ok=True)
-    model = models / "en-ru-uk.tzf"
-    if not model.exists():
-        with tempfile.TemporaryDirectory(dir=models) as tmp:
-            output = Path(tmp) / model.name
-            with gzip.open(target / "models/en-ru-uk.tzf.gz", "rb") as src, output.open("wb") as dest:
-                shutil.copyfileobj(src, dest)
-            output.rename(model)
-    print("TinyASR ready. Supply a local Silero VAD v5/v6 ONNX file before inference.")
+    for name in ("en-ru-uk.tzf", "silero_vad.onnx"):
+        model = models / name
+        if not model.exists():
+            with tempfile.TemporaryDirectory(dir=models) as tmp:
+                output = Path(tmp) / name
+                with gzip.open(target / "models" / (name + ".gz"), "rb") as src, output.open("wb") as dest:
+                    shutil.copyfileobj(src, dest)
+                output.rename(model)
+    print("TinyASR and Silero VAD ready.")
 
 
 if __name__ == "__main__":
