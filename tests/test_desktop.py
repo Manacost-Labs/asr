@@ -94,3 +94,19 @@ class DesktopTests(unittest.TestCase):
         ]:
             self.assertEqual(format_bg(line), line)
         self.assertEqual(format_bg("Опать таверну?"), "Апать таверну?")
+
+    def test_game_context_is_local(self):
+        from bg_text import format_bg
+
+        self.assertEqual(
+            format_bg("На полях сражения мы не будем опать таверну. Сейчас лучше собрать триплет."),
+            "На Полях сражений мы не будем апать таверну. Сейчас лучше собрать триплет.",
+        )
+        self.assertEqual(format_bg("На полях сражения собери триплет."), "На Полях сражений собери триплет.")
+        for line in [
+            "На полях сражения остались следы.",
+            "Покинули пределы поля сражения. Он собрал триплет.",
+            "Собери триплет. На полях сражения остались следы.",
+            "На поле сражения возвели таверну.",
+        ]:
+            self.assertEqual(format_bg(line), line)
