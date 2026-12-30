@@ -31,5 +31,6 @@ extern "C" int cpu_kernel(const char *name,int blocks,const uint64_t* p) {
     DISPATCH(conv0) DISPATCH(unfold) DISPATCH(depth) DISPATCH(resize_rows)
     DISPATCH(down) DISPATCH(combine) DISPATCH(position) DISPATCH(scores)
     DISPATCH(soft) DISPATCH(normalize) DISPATCH(gate) DISPATCH(weighted) DISPATCH(temporal)
+    DISPATCH(recurrence) DISPATCH(prediction) DISPATCH(joint)
     return 0;
 }

@@ -205,3 +205,30 @@ extern "C" __global__ void temporal(const float*x,const float*cw,const float*cb,
     if(r>=t-k)edge+=sc[(d+c)*k+r-t+k];
     y[i]=swoosh(u+v*edge,false);
 }
+
+// Each TDT hypothesis contributes [current embedding, h], plus c and the
+// preceding embedding. The gate GEMM combines W_ih and W_hh in one launch.
+extern "C" __global__ void recurrence(const float*x,const float*g,float*y,int n) {
+    FLAT;
+    if(i>=n*512)return;
+    int j=i/512*2048+i%512;
+    float c=x[1024*n+i]/(1+expf(-g[j+512])) + tanhf(g[j+1024])/(1+expf(-g[j]));
+    y[i]=tanhf(c)/(1+expf(-g[j+1536]));
+    y[n*512+i]=c;
+}
+extern "C" __global__ void prediction(const float*x,const float*p,const float*conv,
+    const float*gate_scale,const float*lang,float*y,int n) {
+    FLAT;
+    if(i>=n*512)return;
+    int row=i/512,o=i%512;
+    float v=0;
+    for(int k=0;k<4;k++){
+        int c=(o/4)*4+k;
+        v+=conv[o*8+2*k]*x[1536*n+row*512+c]+conv[o*8+2*k+1]*x[1024*row+c];
+    }
+    y[i]=fmaxf(v,0.f)+gate_scale[0]*p[i]+lang[o];
+}
+extern "C" __global__ void joint(const float*x,float*y,int n) {
+    FLAT;
+    if(i<n*512)y[i]=tanhf(x[i%512]+x[512+i]);
+}

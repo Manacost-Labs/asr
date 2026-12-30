@@ -4,11 +4,11 @@ use std::path::Path;
 mod metal;
 #[cfg(all(windows,target_arch="x86_64"))]
 mod cuda;
-#[cfg(all(test,validate_cuda))]
+#[cfg(any(all(test,validate_cuda),all(windows,target_arch="x86_64")))]
 mod graph;
 #[cfg(all(test,validate_cuda))]
 mod validate;
-#[cfg(any(all(target_os="macos",target_arch="aarch64"),all(windows,target_arch="x86_64")))]
+#[cfg(all(target_os="macos",target_arch="aarch64"))]
 mod gpu;
 use tinyasr::{Event, Models, Options, Session, Word};
 
@@ -43,11 +43,20 @@ impl Engine {
         Models::load_file(asr, vad).map(|m| Self(m, std::cell::RefCell::new(None))).map_err(str::to_owned)
     }
 
-    pub fn device(&mut self, _model: &Path) -> &'static str {
-        #[cfg(any(all(target_os="macos",target_arch="aarch64"),all(windows,target_arch="x86_64")))]
+    pub fn device(&mut self, _model: &Path, _always:bool) -> &'static str {
+        #[cfg(all(windows,target_arch="x86_64"))]
+        { cuda::install(&mut self.0, _model,_always) }
+        #[cfg(all(target_os="macos",target_arch="aarch64"))]
         { gpu::install(&mut self.0, _model) }
         #[cfg(not(any(all(target_os="macos",target_arch="aarch64"),all(windows,target_arch="x86_64"))))]
         { "cpu-platform" }
+    }
+
+    pub fn usage(&self)->String {
+        #[cfg(all(windows,target_arch="x86_64"))]
+        {cuda::usage()}
+        #[cfg(not(all(windows,target_arch="x86_64")))]
+        {"0 0 0".into()}
     }
 
     pub fn file(&self, hints: &str, beam: usize) -> Result<tinyasr::Transcription<'_>, String> {

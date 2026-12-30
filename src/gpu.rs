@@ -2,8 +2,7 @@
 use std::{path::Path, sync::Mutex, time::Instant};
 #[cfg(target_os="macos")]
 use crate::metal as backend;
-#[cfg(windows)]
-use crate::cuda as backend;
+
 use backend::Device;
 
 fn load(path: &Path) -> Option<Device> {
@@ -59,5 +58,5 @@ pub fn install(models: &mut tinyasr::Models, path: &Path) -> &'static str {
         if answer.is_none() { *device=None; }
         answer
     })));
-    if cfg!(windows) { "cuda" } else { "metal" }
+    "metal"
 }

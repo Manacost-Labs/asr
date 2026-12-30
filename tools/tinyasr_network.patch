@@ -29,61 +29,36 @@
          let accelerated = if (480..=4096).contains(&t) {
              emb.host.as_ref().and_then(|f| f(feats, t))
                  .filter(|v| v.len() == tc * FW * C3 && v.iter().all(|x| x.is_finite()))
-@@ -1897,7 +1905,7 @@
-                 dec.ctx.push(id);
-                 self.decoder_conv2_pre(&dec.ctx, c2, &mut dws[b * d..(b + 1) * d], &mut last_h1s[b * d..(b + 1) * d]);
-             }
--            let vg = c2.lin_in.apply(&dws, n);
-+            let vg = self.project("decoder.conv2_in",&c2.lin_in,&dws,n);
-             let half = d / 2;
-             let mut mids = vec![0.0f32; n * half];
-             for b in 0..n {
-@@ -1908,7 +1916,7 @@
-                     mr[j] = vgr[j] * (g * sigmoid(g));
-                 }
-             }
--            let res = c2.lin_out.apply(&mids, n);
-+            let res = self.project("decoder.conv2_out",&c2.lin_out,&mids,n);
-             let gate = c2.gate;
-             for o in 0..n * d {
-                 last_h1s[o] += gate * res[o];
-@@ -1941,7 +1949,7 @@
-             } else {
-                 let mut x = Vec::with_capacity(new.len() * d);
-                 new.iter().for_each(|&id| x.extend_from_slice(&self.dec_emb.row(id)));
--                l.ih.apply(&x, new.len())
-+                self.project("decoder.lstm.ih",&l.ih,&x,new.len())
-             };
-             let mut g = Vec::with_capacity(n * 4 * hn);
-             for &id in ids {
-@@ -1953,7 +1961,7 @@
-             for (j, &id) in new.iter().enumerate() {
-                 ihc.put(id, &gi[j * 4 * hn..(j + 1) * 4 * hn]);
-             }
--            let r = l.hh.apply(&hp, n);
-+            let r = self.project("decoder.lstm.hh",&l.hh,&hp,n);
-             g.iter_mut().zip(&r).for_each(|(a, b)| *a += b);
-             for (b, dec) in decs.iter_mut().enumerate() {
-                 let g = &g[b * 4 * hn..(b + 1) * 4 * hn];
-@@ -1968,7 +1976,7 @@
-             }
-             let mut hs = Vec::with_capacity(n * hn);
-             decs.iter().for_each(|dec| hs.extend_from_slice(&dec.h));
--            let p = l.proj.apply(&hs, n);
-+            let p = self.project("decoder.lstm_proj",&l.proj,&hs,n);
-             ys.iter_mut().zip(&p).for_each(|(a, b)| *a += l.gate * b);
+@@ -1889,6 +1897,28 @@
+             return;
          }
-         if !self.lang_dec.is_empty() {
-@@ -1978,7 +1986,7 @@
-                 }
-             }
-         }
--        let o = self.joiner.dec.apply(&ys, n);
-+        let o = self.project("joiner.decoder_proj", &self.joiner.dec, &ys, n);
-         let jd = o.len() / n;
-         for (b, dec) in decs.iter_mut().enumerate() {
-             dec.out = o[b * jd..(b + 1) * jd].to_vec();
-@@ -2106,7 +2114,7 @@
+         let d = self.dec_dim;
++        if let Some(host)=&self.accel {
++            if d==512 && self.context==2 && self.dec_conv2.is_none() && self.lstm.as_ref().is_some_and(|l|l.hidden==d) {
++                let mut inp=Vec::with_capacity(n*4*d);
++                for (dec,id) in decs.iter().zip(ids) {
++                    inp.extend(self.dec_emb.row(*id));
++                    inp.extend_from_slice(&dec.h);
++                }
++                for dec in decs.iter() {inp.extend_from_slice(&dec.c);}
++                for dec in decs.iter() {inp.extend(self.dec_emb.row(*dec.ctx.last().unwrap()));}
++                if let Some(y)=host.project("predict",&inp,n) {
++                    if y.len()==3*n*d && y.iter().all(|v|v.is_finite()) {
++                        for (i,(dec,id)) in decs.iter_mut().zip(ids).enumerate() {
++                            dec.ctx.push(*id);
++                            dec.out.copy_from_slice(&y[i*d..(i+1)*d]);
++                            dec.h.copy_from_slice(&y[(n+i)*d..(n+i+1)*d]);
++                            dec.c.copy_from_slice(&y[(2*n+i)*d..(2*n+i+1)*d]);
++                        }
++                        return;
++                    }
++                }
++            }
++        }
+         let mut ys: Vec<f32> = if let Some(c2) = &self.dec_conv2 {
+             // Batch c2.lin_in and c2.lin_out across all `n` hypotheses instead of running m=1 per hypothesis.
+             let mut dws = vec![0.0f32; n * d];
+@@ -2106,7 +2136,7 @@
          if let Some(dur) = &self.dur {
              return self.greedy_tdt(dur, enc, t, lang, dec, frame0);
          }
@@ -92,7 +67,7 @@
          let jd = self.joiner.enc.n();
          let (out, ids) = &self.joiner.out[lang];
          let mut toks = Vec::new();
-@@ -2158,7 +2166,7 @@
+@@ -2158,7 +2188,7 @@
          for h in hyps.iter_mut() {
              self.ensure_lang(&mut h.dec, lang);
          }
@@ -101,16 +76,7 @@
          let mut ihc = IhCache::default();
          let (out, ids) = &self.joiner.out[lang];
          let mut cand: Vec<(f32, usize, usize, f32)> = Vec::with_capacity(beam + 1); // (score, hyp, output index, token logp)
-@@ -2167,7 +2175,7 @@
-             cand.clear();
-             let nh = hyps.len();
-             let hrows = self.joint_rows(&ep, i, &hyps.iter().map(|h| &h.dec).collect::<Vec<_>>());
--            let lg = out.apply(&hrows, nh);
-+            let lg = self.project("joiner.output_linear", out, &hrows, nh);
-             let vn = lg.len() / nh;
-             for (hi, hy) in hyps.iter().enumerate() {
-                 let logit = &lg[hi * vn..(hi + 1) * vn];
-@@ -2227,7 +2235,7 @@
+@@ -2227,7 +2257,7 @@
          beam: usize,
          ctx: Option<&crate::context::ContextGraph>,
      ) -> Vec<Token> {
@@ -119,18 +85,36 @@
          let mut ihc = IhCache::default();
          let (out, ids) = &self.joiner.out[lang];
          let lsm_into = |v: &[f32], dst: &mut Vec<f32>| {
-@@ -2283,8 +2291,8 @@
+@@ -2282,9 +2312,25 @@
+                 }
                  let mut stay: Vec<Hyp> = Vec::new(); // zero-duration tokens: same frame, next round
                  let nh = cur.len();
-                 let hrows = self.joint_rows(&ep, i, &cur.iter().map(|h| &h.dec).collect::<Vec<_>>());
+-                let hrows = self.joint_rows(&ep, i, &cur.iter().map(|h| &h.dec).collect::<Vec<_>>());
 -                let lgall = out.apply(&hrows, nh);
 -                let ldall = dur.apply(&hrows, nh);
-+                let lgall = self.project("joiner.output_linear", out, &hrows, nh);
-+                let ldall = self.project("joiner.duration_linear", dur, &hrows, nh);
++                let result = self.accel.as_ref().and_then(|host| {
++                    let jd=self.joiner.enc.n();
++                    let mut batch=ep[i*jd..(i+1)*jd].to_vec();
++                    for hy in &cur {batch.extend_from_slice(&hy.dec.out);}
++                    let values=host.project("joint",&batch,nh)?;
++                    let cols=out.n()+dur.n();
++                    if values.len()!=nh*cols || !values.iter().all(|v|v.is_finite()){return None}
++                    let mut lg=Vec::with_capacity(nh*out.n());
++                    let mut ld=Vec::with_capacity(nh*dur.n());
++                    for row in values.chunks_exact(cols){
++                        lg.extend_from_slice(&row[..out.n()]);
++                        ld.extend_from_slice(&row[out.n()..]);
++                    }
++                    Some((lg,ld))
++                });
++                let (lgall,ldall)=result.unwrap_or_else(||{
++                    let hrows=self.joint_rows(&ep,i,&cur.iter().map(|h| &h.dec).collect::<Vec<_>>());
++                    (out.apply(&hrows,nh),dur.apply(&hrows,nh))
++                });
                  let (vn, dn) = (lgall.len() / nh, ldall.len() / nh);
                  for (hi, hy) in cur.iter().enumerate() {
                      lsm_into(&lgall[hi * vn..(hi + 1) * vn], &mut lt);
-@@ -2374,7 +2382,7 @@
+@@ -2374,7 +2420,7 @@
      /// by at least 1; after TDT_MAX_SYM zero-duration tokens in a row by 1). A jump past this chunk's last frame is
      /// carried into the next chunk (`dec.skip`).
      fn greedy_tdt(&self, dur: &Linear, enc: &[f32], t: usize, lang: usize, dec: &mut Decoding, frame0: u32) -> Vec<Token> {
@@ -139,12 +123,31 @@
          let jd = self.joiner.enc.n();
          let (out, ids) = &self.joiner.out[lang];
          let mut toks = Vec::new();
-@@ -2785,3 +2793,28 @@
+@@ -2785,3 +2831,47 @@
          self.embed.as_ref().map(|e| e.reference(x, t))
      }
  }
 +
 +impl Model {
++    pub(crate) fn decoder_check(&self,lang:usize)->(Vec<f32>,Vec<f32>,Vec<f32>,Vec<f32>){
++        let mut dec=Decoding::new(self,lang);
++        let id=self.joiner.out[lang].1[17];
++        let mut x=self.dec_emb.row(id);
++        x.extend_from_slice(&dec.h);
++        x.extend_from_slice(&dec.c);
++        x.extend(self.dec_emb.row(0));
++        self.advance(&mut dec,id);
++        let mut y=dec.out.clone();
++        y.extend_from_slice(&dec.h);
++        y.extend_from_slice(&dec.c);
++        let mut joint=vec![0.1;self.joiner.enc.n()];
++        let h=self.joint_rows(&joint,0,&[&dec]);
++        joint.extend_from_slice(&dec.out);
++        let mut logits=self.joiner.out[lang].0.apply(&h,1);
++        logits.extend(self.dur.as_ref().unwrap().apply(&h,1));
++        (x,y,joint,logits)
++    }
++
 +    fn project(&self, name:&str, linear:&Linear, data:&[f32], rows:usize)->Vec<f32>{
 +        if let Some(host)=&self.accel {
 +            if let Some(y)=host.project(name,data,rows) {
@@ -160,7 +163,7 @@
 +        let mut weights=BTreeMap::new();
 +        for key in w.t.keys().cloned().collect::<Vec<_>>() {
 +            if key.starts_with("encoder") || key.starts_with("joiner.") || key=="lang_embed.weight"
-+                || key.starts_with("decoder.lstm") || key.starts_with("decoder.conv2_") {
++                || key.starts_with("decoder.lstm") || key=="decoder.conv.weight" || key=="lang_dec.weight" {
 +                let (d,v)=w.take(&key)?;
 +                weights.insert(key,v.f32(&d));
 +            }
@@ -170,7 +173,7 @@
 +}
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -331,3 +331,28 @@
+@@ -331,3 +331,31 @@
          Ok(result)
      }
  }
@@ -194,6 +197,9 @@
 +    pub fn network(&self, path:&std::path::Path, lang:&str) -> Result<Network,&'static str>{
 +        let id=self.one_lang(lang).map_err(|_|"unknown language")?;
 +        self.asr.network(path,id)
++    }
++    pub fn decoder_check(&self,lang:usize)->(Vec<f32>,Vec<f32>,Vec<f32>,Vec<f32>){
++        self.asr.decoder_check(lang)
 +    }
 +    pub fn reference_encoder(&self, x:&[f32], t:usize, lang:usize)->Vec<f32> {
 +        self.asr.encode_full(x,t,lang).0

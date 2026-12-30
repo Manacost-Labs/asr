@@ -5,7 +5,7 @@ use tinyasr::Network;
 
 pub const SLOTS:usize=17;
 #[derive(Clone,Copy,Debug)]
-pub enum Arg { Buffer(usize), Weight(usize), Int(usize) }
+pub enum Arg { Buffer(usize), At(usize,usize), Weight(usize), Int(usize) }
 use Arg::{Buffer as B, Weight as W, Int as I};
 pub struct Op { pub name:&'static str, pub grid:(usize,usize), pub args:Vec<Arg> }
 pub struct Plan {
@@ -75,6 +75,25 @@ impl Layout {
         let mut b=m.remove("decoder.lstm.bias_ih_l0")?;
         for (v,w) in b.iter_mut().zip(m.remove("decoder.lstm.bias_hh_l0")?) {*v+=w;}
         m.insert("decoder.lstm.ih.bias".into(),b);
+        let a=m.remove("decoder.lstm.ih.weight")?;
+        let b=m.remove("decoder.lstm.hh.weight")?;
+        if a.len()!=2048*512||b.len()!=a.len(){return None}
+        let mut both=Vec::with_capacity(a.len()*2);
+        for (x,y) in a.chunks_exact(512).zip(b.chunks_exact(512)){
+            both.extend_from_slice(x); both.extend_from_slice(y);
+        }
+        m.insert("gates.weight".into(),both);
+        let gate_bias=m.remove("decoder.lstm.ih.bias")?;
+        m.insert("gates.bias".into(),gate_bias);
+        let lang=if let Some(ld)=m.get("lang_dec.weight"){
+            ld.get(net.lang*512..(net.lang+1)*512)?.to_vec()
+        }else{vec![0.;512]};
+        m.insert("lang_dec".into(),lang);
+        for part in ["weight","bias"]{
+            let mut rows=m.remove(&format!("joiner.output_linear.{part}"))?;
+            rows.extend(m.remove(&format!("joiner.duration_linear.{part}"))?);
+            m.insert(format!("joint.{part}"),rows);
+        }
         m.insert("zero".into(),vec![0.;4096]);
         let mut fields=BTreeMap::new();
         let mut flat=Vec::with_capacity(m.values().map(Vec::len).sum());
@@ -92,17 +111,34 @@ impl Layout {
     }
 
     pub fn projection(&self,key:&str,rows:usize,len:usize)->Option<Plan>{
-        if rows==0 || rows>4096 || len!=rows*512 {return None}
-        let n=match key {
-            "joiner.output_linear"=>self.outputs,
-            "joiner.duration_linear"=>5,
-            "decoder.lstm.ih"|"decoder.lstm.hh"=>2048,
-            "decoder.lstm_proj"|"joiner.decoder_proj"|"joiner.encoder_proj"=>512,
-            _=>return None,
-        };
-        let mut p=Plan::new(len,1,rows*n);
-        p.mat(self,key,0,1,rows,512,n,3)?;
-        Some(p)
+        if rows==0 || rows>4096 {return None}
+        let n=rows*512;
+        match key {
+            "predict" if rows<=8 && len==4*n=>{
+                let mut p=Plan::new(len,6,3*n);
+                p.mat(self,"gates",0,1,rows,1024,2048,3)?;
+                p.flat("recurrence",6,n,vec![B(0),B(1),Arg::At(6,n),I(rows)]);
+                p.sizes[6]=3*n;
+                p.mat(self,"decoder.lstm_proj",6,2,rows,512,512,3)?;
+                p.ops.last_mut()?.args[0]=Arg::At(6,n);
+                p.flat("prediction",3,n,vec![B(0),B(2),self.w("decoder.conv.weight",4096)?,
+                    self.w("decoder.lstm_gate_m.g",1)?,self.w("lang_dec",512)?,B(3),I(rows)]);
+                p.mat(self,"joiner.decoder_proj",3,6,rows,512,512,3)?;
+                Some(p)
+            }
+            "joint" if rows<=8 && len==512+n=>{
+                let mut p=Plan::new(len,2,rows*(self.outputs+5));
+                p.flat("joint",1,n,vec![B(0),B(1),I(rows)]);
+                p.mat(self,"joint",1,2,rows,512,self.outputs+5,3)?;
+                Some(p)
+            }
+            "joiner.encoder_proj" if len==n=>{
+                let mut p=Plan::new(len,1,n);
+                p.mat(self,key,0,1,rows,512,512,3)?;
+                Some(p)
+            }
+            _=>None,
+        }
     }
 
     pub fn encoder(&self,frames:usize)->Option<Plan>{

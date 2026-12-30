@@ -12,7 +12,7 @@ fn evaluate(plan:Plan, weights:&[f32],input:&[f32])->Vec<f32>{
     for op in &plan.ops {
         let args:Vec<_>=op.args.iter().map(|arg|match *arg{
             Arg::Weight(offset)=>weights[offset..].as_ptr() as u64,
-            Arg::Int(i)=>i as u64,Arg::Buffer(slot)=>bases[slot],
+            Arg::At(i,n)=>bases[i]+4*n as u64,Arg::Int(i)=>i as u64,Arg::Buffer(slot)=>bases[slot],
         }).collect();
         let name=CString::new(op.name).unwrap();
         assert_eq!(unsafe{cpu_kernel(name.as_ptr(),op.grid.0 as i32,args.as_ptr())},1);
@@ -35,10 +35,12 @@ fn full_encoder_matches_russian_model(){
         println!("Encoder {t} frames, relative RMS error {}",(delta/energy).sqrt());
         assert!((delta/energy).sqrt()<0.20);
     }
-    for key in ["joiner.encoder_proj","joiner.output_linear","joiner.decoder_proj","joiner.duration_linear",
-        "decoder.lstm.ih","decoder.lstm.hh","decoder.lstm_proj"]{
-        let x=vec![0.4;512*4];
-        let y=evaluate(layout.projection(key,4,x.len()).unwrap(),&weights,&x);
-        assert!(y.iter().all(|v|v.is_finite()));
+    let (a,b,c,d)=m.decoder_check(layout.lang);
+    for (name,x,expected) in [("predict",a,b),("joint",c,d)]{
+        let y=evaluate(layout.projection(name,1,x.len()).unwrap(),&weights,&x);
+        let rel=(expected.iter().zip(&y).map(|(a,b)|(a-b).powi(2)).sum::<f32>()/
+            expected.iter().map(|a|a*a).sum::<f32>()).sqrt();
+        println!("Decoder {name} relative error {rel}");
+        assert!(rel<0.05);
     }
 }

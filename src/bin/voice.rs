@@ -8,8 +8,9 @@ fn run() -> Result<(), String> {
     let dir = std::path::Path::new(&dir);
     let model=dir.join("en-ru-uk.tzf");
     let mut engine = Engine::load(&model, dir.join("silero_vad.onnx"))?;
-    let status=if std::env::args_os().skip(2).any(|s| s==if cfg!(windows) {"--cuda"} else {"--metal"}) {
-        engine.device(&model)
+    let force=cfg!(windows) && std::env::args_os().skip(2).any(|s|s=="--cuda-test");
+    let status=if force || std::env::args_os().skip(2).any(|s| s==if cfg!(windows) {"--cuda"} else {"--metal"}) {
+        engine.device(&model,force)
     } else { "" };
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
@@ -32,6 +33,7 @@ fn run() -> Result<(), String> {
         let mut data = vec![0; n];
         input.read_exact(&mut data).map_err(|e| e.to_string())?;
         match header[0] {
+            b'G' if n==0 => send(b'G',engine.usage().as_bytes())?,
             b'V' if active.is_none() && file.is_none() && matches!(data.as_slice(), [4] | [8]) => {
                 beam=data[0] as usize;
             }
