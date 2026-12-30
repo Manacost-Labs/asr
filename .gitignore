@@ -9,3 +9,7 @@
 *.tzf*
 __pycache__/
 .env
+/build/
+/dist/
+/packaging/TINYASR-LICENSE.txt
+/ru_RU-*.json

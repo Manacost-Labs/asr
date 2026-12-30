@@ -19,12 +19,30 @@ PROFILES = {"Поля сражений · 454": "bg_full.json", "Базовый 
 LIMIT = 120 * 32_000
 
 
-def phrases(profile):
+PERSONAL = Path.home() / ".manacost-asr" / "terms.txt"
+
+
+def terms(text):
+    result = {}
+    for value in text.splitlines():
+        word = " ".join(value.split())
+        if word:
+            if len(word) > 80:
+                raise ValueError("Одна подсказка должна быть короче 81 символа.")
+            result.setdefault(word.casefold(), word)
+    if len(result) > 58:
+        raise ValueError("Доступно до 58 личных подсказок.")
+    return result
+
+
+def phrases(profile, personal=""):
     name = PROFILES[profile]
     if not name:
         return b""
     words = json.loads((ROOT / "data" / name).read_text(encoding="utf-8"))
-    return "\n".join(words).encode("utf-8")
+    merged = {w.casefold(): w for w in words}
+    merged.update(terms(personal))
+    return "\n".join(merged.values()).encode("utf-8")
 
 
 def receive(pipe, expected):
@@ -169,6 +187,8 @@ class Window:
         label(row, "Словарь", 11, MUTED).pack(side="left")
         self.combo = ttk.Combobox(row, state="readonly", textvariable=self.profile, values=list(PROFILES), width=25)
         self.combo.pack(side="right")
+        self.custom = ttk.Button(row, text="Мои слова", command=self.edit_terms)
+        self.custom.pack(side="right", padx=8)
         self.status = label(box, "Загрузка модели…", 11, MUTED)
         self.status.configure(wraplength=460)
         self.status.pack(fill="x", pady=(0,8))
@@ -194,6 +214,37 @@ class Window:
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.poll()
 
+    def edit_terms(self):
+        win = tk.Toplevel(self.root)
+        win.title("Мои слова")
+        win.geometry("470x390")
+        win.transient(self.root)
+        win.grab_set()
+        ttk.Label(win, text="До 58 коротких фраз, каждая с новой строки.").pack(pady=(15,5))
+        ttk.Label(win, text="Хранятся только на этом компьютере.").pack()
+        editor = tk.Text(win, height=10, width=40, font=("Helvetica", 13), undo=True)
+        editor.pack(fill="both", expand=True, padx=16, pady=8)
+        note = ttk.Label(win, text="")
+        note.pack()
+        try:
+            if PERSONAL.exists():
+                editor.insert("1.0", PERSONAL.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError) as exc:
+            note.config(text=str(exc))
+            return
+        def save():
+            try:
+                content = "\n".join(terms(editor.get("1.0","end")).values())
+                PERSONAL.parent.mkdir(mode=0o700, exist_ok=True)
+                temp = PERSONAL.with_suffix(".tmp")
+                temp.write_text(content, encoding="utf-8")
+                temp.replace(PERSONAL)
+                win.destroy()
+            except (OSError, ValueError) as exc:
+                note.config(text=str(exc))
+        ttk.Button(win, text="Сохранить", command=save).pack(pady=(5,14))
+        editor.focus_set()
+
     def focus_check(self):
         if self.phase == "recording" and self.root.focus_displayof() is None:
             self.release(self.key, True)
@@ -205,13 +256,15 @@ class Window:
         if self.phase != "ready":
             return
         try:
-            self.capture.start(phrases(self.profile.get()))
+            personal = PERSONAL.read_text(encoding="utf-8") if PERSONAL.exists() else ""
+            self.capture.start(phrases(self.profile.get(), personal))
         except Exception as e:
             self.status.config(text=f"Проверьте доступ к микрофону. {e}")
             return
         self.key = key
         self.phase = "recording"
         self.started = time.monotonic()
+        self.custom.configure(state="disabled")
         self.combo.configure(state="disabled")
         self.button.configure(text="Отпустите для расшифровки")
 
@@ -237,6 +290,7 @@ class Window:
 
     def ready(self, message):
         self.phase = "ready"
+        self.custom.configure(state="normal")
         self.combo.configure(state="readonly")
         self.button.configure(text="Удерживайте для записи", state="normal")
         self.status.config(text=message, fg=MUTED)

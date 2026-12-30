@@ -67,3 +67,10 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(receive(io.BytesIO(frame(b'T',payload)),b'T'),payload.decode())
         with self.assertRaises(RuntimeError):
             receive(io.BytesIO(frame(b'T',payload)[:-1]),b'T')
+
+    def test_personal(self):
+        full, basic, none = list(PROFILES)
+        self.assertEqual(len(phrases(full,"дайвить\nАпать таверну\nМой термин").splitlines()),455)
+        self.assertEqual(phrases(none, "Бранн"), b"")
+        with self.assertRaises(ValueError):
+            phrases(basic, "\n".join(f"карта {i}" for i in range(59)))
