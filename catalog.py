@@ -162,6 +162,7 @@ def proper_names(category=None):
 
 def restore_names(text, category=None):
     names = proper_names(category)
+    text = RIVENDARE.sub(lambda m: restore_inflected(m, names), text)
     parts = list(re.finditer(r"\b[а-яёА-ЯЁ]+\b", text))
     start = 0
     out = []
@@ -184,3 +185,15 @@ def restore_names(text, category=None):
                     start = parts[end - 1].end()
                     break
     return "".join(out) + text[start:]
+
+
+# Accept inflected proper names only as a pair, with matching case endings.
+RIVENDARE = re.compile(r"\b(ти[тд]|барон)(а|у|ом|е)?[ \t]+р[ие]в[еэи]нд[еэ]р(а|у|ом|е)?\b", re.I)
+
+
+def restore_inflected(match, names):
+    first = "Тит" if match[1].casefold().startswith("ти") else "Барон"
+    ending = (match[2] or "").lower()
+    if ending != (match[3] or "").lower() or sound(first + " Ривендер") not in names:
+        return match[0]
+    return first + ending + " Ривендер" + ending

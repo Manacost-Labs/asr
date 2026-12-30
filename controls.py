@@ -133,3 +133,34 @@ class Review(QDialog):
 
     def selected(self):
         return [pair for check, pair in self.options if check.isChecked()]
+
+
+class Comparison(QDialog):
+    """Review raw speech before replacing the editor. No clipboard or paste side effects."""
+
+    def __init__(self, owner, raw, edited):
+        from PySide6.QtWidgets import QPlainTextEdit
+
+        super().__init__(owner)
+        self.setObjectName("review")
+        self.setWindowTitle("Сравнить текст")
+        self.resize(820, 445)
+        col = box(self, False, 22, 16)
+        col.addWidget(label("Что изменилось", "title"))
+        text = box(None, True, 0, 14)
+        for name, value in (("Распознано", raw), ("В редакторе", edited)):
+            part = box(None, False, 0, 8)
+            part.addWidget(label(name, "mint" if value == edited else "dim"))
+            view = QPlainTextEdit()
+            view.setReadOnly(True)
+            view.setPlainText(value)
+            part.addWidget(view)
+            text.addLayout(part)
+        col.addLayout(text, 1)
+        actions = box(None, True)
+        actions.addWidget(button("Вернуть исходный текст", self.accept, "refresh"))
+        actions.addStretch()
+        close = button("Оставить правки", self.reject, None, "primary")
+        close.setDefault(True)
+        actions.addWidget(close)
+        col.addLayout(actions)

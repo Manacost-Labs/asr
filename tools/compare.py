@@ -16,7 +16,7 @@ BINARY = ROOT / "target/release" / ("manacost-asr.exe" if os.name == "nt" else "
 
 def profiles():
     sets = [[]]
-    for name, count in (("bg_core_64", 64), ("bg_full", 454)):
+    for name, count in (("bg_core_64", 64), ("bg_full", 508)):
         phrases = json.loads((ROOT / "data" / (name + ".json")).read_text(encoding="utf-8"))
         if any(not isinstance(p, str) or not p.strip() or len(p.splitlines()) != 1 for p in phrases):
             raise ValueError(f"{name}: invalid phrase")
@@ -30,7 +30,8 @@ def profiles():
     sys.path.insert(0, str(ROOT))
     from catalog import card_lines
 
-    sets.append(sets[-1] + card_lines().splitlines())
+    constructed = json.loads((ROOT / "data/constructed.json").read_text(encoding="utf-8"))
+    sets.append(sets[-1] + constructed + card_lines().splitlines())
     return sets
 
 

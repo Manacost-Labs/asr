@@ -290,3 +290,19 @@ QProgressBar {background:#334154;border:0;border-radius:5px;}
 QProgressBar::chunk {background:#68eac2;border-radius:5px;}
 """
 STYLE += "QStackedWidget#transcript {background:transparent;}"
+
+PATHS["compare"] = "M3 5h7v14H3zM14 5h7v14h-7z"
+PATHS["cpu"] = "M5 5h14v14H5zM9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"
+STYLE += """
+QFrame#divider {background:#2c3546; min-height:1px;max-height:1px;}
+QFrame#record {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #162f32,stop:.55 #182735,stop:1 #23283d);border-radius:16px;}
+QLabel#clock {font-size:26px;letter-spacing:0.5px;}
+QPushButton#go, QPushButton#stop {border-radius:13px;font-size:15px; padding:15px 20px;}
+QPushButton#flat:disabled {color:#738399;}
+QPushButton#flat:enabled:hover {color:#86f5d3;}
+QLabel#pill {border-radius:10px;}
+QPushButton#hardware {text-align:left;background:#1e2836;border:1px solid #2c394c;color:#b9cadd;font-size:13px;padding:10px;}
+QPushButton#hardware:hover {background:#2a3848;}
+QPlainTextEdit#editor {font-size:18px;padding:6px 1px;}
+QComboBox {min-width:76px;}
+"""

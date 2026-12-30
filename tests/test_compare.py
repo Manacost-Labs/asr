@@ -23,7 +23,7 @@ class CompareTest(unittest.TestCase):
 
     def test_dictionary(self):
         base, core, full, cards = app.profiles()
-        self.assertEqual(list(map(len, (base, core, full, cards))), [0, 64, 454, 14687])
+        self.assertEqual(list(map(len, (base, core, full, cards))), [0, 64, 508, 14841])
         for phrase in ("Поля сражений", "апать таверну", "дайвить"):
             self.assertIn(phrase, core)
             self.assertIn(phrase, full)
@@ -38,13 +38,13 @@ class CompareTest(unittest.TestCase):
             return f"Текст {len(words)}"
 
         self.assertEqual(app.compare(self.directory, self.output, None, None, 0.5, fake), 1)
-        self.assertEqual([x[0] for x in inputs], [0, 64, 454, 14687])
+        self.assertEqual([x[0] for x in inputs], [0, 64, 508, 14841])
         self.assertEqual(len(set(x[1] for x in inputs)), 1)
         with self.output.open(encoding="utf-8-sig", newline="") as src:
             header, row = list(csv.reader(src, delimiter=";"))
         self.assertEqual(row[0], "35")
         self.assertEqual(len(row), len(header))
-        self.assertEqual(row[4:], ["Текст 0", "Текст 64", "Текст 454", "Текст 14687"])
+        self.assertEqual(row[4:], ["Текст 0", "Текст 64", "Текст 508", "Текст 14841"])
         with self.assertRaises(FileExistsError):
             app.compare(self.directory, self.output, None, None, 0.5, fake)
 

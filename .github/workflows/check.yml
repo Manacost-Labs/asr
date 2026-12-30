@@ -72,3 +72,25 @@ jobs:
           path: ${{ runner.os == 'macOS' && 'dist/ManacostASR-macOS.zip' || 'dist/ManacostASR/' }}
           retention-days: 14
           if-no-files-found: error
+      - name: Build and verify Windows per-user installer
+        if: runner.os == 'Windows' && github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $compiler = Join-Path "${env:ProgramFiles(x86)}" 'Inno Setup 6\ISCC.exe'
+          & $compiler packaging\setup.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup failed' }
+          $dir = Join-Path $env:RUNNER_TEMP 'ASR test'
+          $installer = Get-Item dist\ManacostASR-*-Setup.exe
+          $setup = Start-Process $installer.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($setup.ExitCode) { throw 'Installation failed' }
+          $app = Start-Process (Join-Path $dir 'ManacostASR.exe') -ArgumentList '--check' -Wait -PassThru
+          if ($app.ExitCode) { throw 'Installed app check failed' }
+          $remove = Start-Process (Join-Path $dir 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($remove.ExitCode -or (Test-Path (Join-Path $dir 'ManacostASR.exe'))) { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' && github.event_name == 'push'
+        with:
+          name: ManacostASR-Windows-Setup
+          path: dist/ManacostASR-*-Setup.exe
+          retention-days: 14
+          if-no-files-found: error

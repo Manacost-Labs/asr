@@ -208,6 +208,32 @@ def check():
         w.poll()
         assert w.phase == "ready" and w.editor.toPlainText() == "Не апать таверну."
         assert w.clock.text() == "03:00" and app.clipboard().text() == "не менять"
+        assert w.compare_btn.isVisible()
+        QTimer.singleShot(10, lambda: app.activeModalWidget().accept())
+        w.compare_btn.click()
+        assert w.editor.toPlainText() == "Не опать таверну."
+        w.editor.undo()
+        assert w.editor.toPlainText() == "Не апать таверну."
+        w.append_mode.setChecked(True)
+        w.profile.setCurrentText("Русская речь")
+        assert not w.normalize.isEnabled()
+        w.quality.setCurrentIndex(1)
+        with patch.object(w.backend, "send", wraps=w.backend.send) as spy:
+            w.import_audio(path / "example.wav")
+            spy.assert_called_once_with(b"V", bytes([8]))
+        w.backend.events.put(("file_done", ("Из за ветра не опать таверну.", 2, 1)))
+        w.poll()
+        assert w.editor.toPlainText() == "Не апать таверну.\n\nИз-за ветра не опать таверну."
+        assert app.clipboard().text() == "не менять"
+        w.autopaste.setChecked(True)
+        w.native.focus = 37
+        speak()
+        w.poll()
+        assert w.native.pastes[-1] == 37
+        assert w.editor.toPlainText().startswith("Не апать таверну.")
+        assert app.clipboard().text() == "На полях сражений нужно опать таверну."
+        w.clear()
+        assert not w.compare_btn.isVisible()
         w.shutdown()
         w.close()
 

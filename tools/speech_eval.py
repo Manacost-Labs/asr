@@ -7,7 +7,7 @@ from collections import Counter
 from piper import PiperVoice
 
 import catalog
-from bg_text import format_bg
+from bg_text import format_bg, format_russian
 from engine import FULL, ROOT, WORKER, phrases, receive, write_frame
 from tools.check_bg import distance, found, tokens
 
@@ -54,8 +54,11 @@ def main():
                     write_frame(p.stdin, b"A", pcm[i : i + 3200])
                 write_frame(p.stdin, b"F")
                 raw = receive(p.stdout, b"T")
-                fixed = catalog.restore_names(format_bg(raw))
+                fixed = catalog.restore_names(format_bg(format_russian(raw)))
                 print("Pair", num, beam, repr(raw), repr(fixed), flush=True)
+                if group == "Контроль":
+                    assert distance(ref, tokens(fixed)) <= distance(ref, tokens(raw)), (raw, fixed)
+                assert tokens(raw).count("не") == tokens(fixed).count("не")
                 for result, label in ((raw, "raw"), (fixed, "edited")):
                     tally = totals.setdefault((beam, label), Counter())
                     hyp = tokens(result)

@@ -1,4 +1,4 @@
-"""Manacost ASR desktop. Mic runs only while recording. No audio files."""
+"""Manacost ASR desktop. Mic runs only while recording. No microphone recordings are stored."""
 
 import array
 import json
@@ -18,12 +18,14 @@ PROGRAM = "voice.exe" if os.name == "nt" else "voice"
 WORKER = ROOT / PROGRAM if getattr(sys, "frozen", False) else ROOT / "target/release" / PROGRAM
 FULL = "Весь Hearthstone"
 PLAIN = "Без подсказок"
-BG = "Поля сражений · 454"
+RUSSIAN = "Русская речь"
+BG = "Поля сражений"
 PROFILES = {
     FULL: "bg_full.json",
     BG: "bg_full.json",
     "Базовый · 64": "bg_core_64.json",
-    "Без подсказок": None,
+    RUSSIAN: "",
+    PLAIN: None,
 }
 LIMIT = 120 * 32_000
 
@@ -46,9 +48,11 @@ def terms(text):
 
 def phrases(profile, personal="", learned=()):
     name = PROFILES[profile]
-    if not name:
+    if name is None:
         return b""
-    words = json.loads((ROOT / "data" / name).read_text(encoding="utf-8"))
+    words = json.loads((ROOT / "data" / name).read_text(encoding="utf-8")) if name else []
+    if profile == FULL:
+        words.extend(json.loads((ROOT / "data/constructed.json").read_text(encoding="utf-8")))
     merged = {w.casefold(): w for w in words}
     merged.update(terms(personal))
     for word in learned:
@@ -117,11 +121,12 @@ def transcribe_file(path, hints, stop, exchange, progress):
 
 
 class Backend:
-    def __init__(self, metal=False):
+    def __init__(self, metal=False, cuda=False):
         self.commands = queue.SimpleQueue()
         self.events = queue.SimpleQueue()
         self.process = None
         self.metal = metal
+        self.cuda = cuda
         self.closing = threading.Event()
         self.stop_file = threading.Event()
         threading.Thread(target=self.run, daemon=True).start()
@@ -145,7 +150,9 @@ class Backend:
             if not WORKER.is_file():
                 raise RuntimeError("Движок не найден. Выполните cargo build --release.")
             args = [WORKER, ROOT / "models"]
-            if self.metal:
+            if self.cuda and sys.platform == "win32":
+                args.append("--cuda")
+            elif self.metal:
                 args.append("--metal")
             with subprocess.Popen(
                 args,
