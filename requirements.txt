@@ -1,1 +1,2 @@
-miniaudio>=1.61,<2
+miniaudio==1.73
+PySide6-Essentials==6.8.3

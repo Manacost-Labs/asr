@@ -1,7 +1,8 @@
-from array import array
 import io
 import unittest
-from desktop import Capture, LIMIT, PROFILES, phrases, receive
+from array import array
+
+from engine import LIMIT, PROFILES, Capture, phrases, receive
 from tools.smoke import frame
 
 
@@ -20,66 +21,76 @@ class FakeMic:
 class DesktopTests(unittest.TestCase):
     def setUp(self):
         self.queue = []
-        self.mic = Capture(lambda code, data=b'': self.queue.append((code, data)))
+        self.mic = Capture(lambda code, data=b"": self.queue.append((code, data)))
         self.mic.start(b"test", FakeMic)
         self.device = self.mic.device
 
     def test_sizes(self):
-        self.assertEqual([len(phrases(p).splitlines()) for p in PROFILES], [454,64,0])
+        self.assertEqual([len(phrases(p).splitlines()) for p in PROFILES], [14687, 454, 64, 0])
 
     def test_once(self):
         self.assertEqual(self.device.options["sample_rate"], 16000)
         self.assertEqual(self.device.options["nchannels"], 1)
-        self.device.chunks.send(array('h',[1200]*4400))
+        self.device.chunks.send(array("h", [1200] * 4400))
         self.assertTrue(self.mic.stop())
         self.assertFalse(self.mic.stop())
         self.assertTrue(self.device.closed)
-        self.assertEqual([x[0] for x in self.queue],[b'S',b'A',b'F'])
+        self.assertEqual([x[0] for x in self.queue], [b"S", b"A", b"F"])
 
     def test_escape(self):
-        self.device.chunks.send(array('h',[0]*5000))
+        self.device.chunks.send(array("h", [0] * 5000))
         self.mic.stop(True)
-        self.device.chunks.send(array('h',[1]*100))
-        self.assertEqual([x[0] for x in self.queue],[b'S',b'A',b'X'])
+        self.device.chunks.send(array("h", [1] * 100))
+        self.assertEqual([x[0] for x in self.queue], [b"S", b"A", b"X"])
 
     def test_empty(self):
         self.assertFalse(self.mic.stop())
-        self.assertEqual(self.queue[-1][0],b'X')
+        self.assertEqual(self.queue[-1][0], b"X")
 
     def test_limit(self):
         self.mic.size = LIMIT - 2
-        self.device.chunks.send(array('h',[1]*100))
-        self.assertEqual(len(self.queue[-1][1]),2)
+        self.device.chunks.send(array("h", [1] * 100))
+        self.assertEqual(len(self.queue[-1][1]), 2)
         self.assertTrue(self.mic.stop())
 
     def test_fail_closed(self):
         class Broken(FakeMic):
             def start(self, chunks):
                 raise OSError("permission denied")
+
         self.mic.stop()
         with self.assertRaises(OSError):
             self.mic.start(b"", Broken)
         self.assertIsNone(self.mic.device)
-        self.assertEqual(self.queue[-1][0],b'X')
+        self.assertEqual(self.queue[-1][0], b"X")
 
     def test_protocol(self):
-        payload="Не апай таверну".encode()
-        self.assertEqual(receive(io.BytesIO(frame(b'T',payload)),b'T'),payload.decode())
+        payload = "Не апай таверну".encode()
+        self.assertEqual(receive(io.BytesIO(frame(b"T", payload)), b"T"), payload.decode())
         with self.assertRaises(RuntimeError):
-            receive(io.BytesIO(frame(b'T',payload)[:-1]),b'T')
+            receive(io.BytesIO(frame(b"T", payload)[:-1]), b"T")
 
     def test_personal(self):
-        full, basic, none = list(PROFILES)
-        self.assertEqual(len(phrases(full,"дайвить\nАпать таверну\nМой термин").splitlines()),455)
+        _, full, basic, none = list(PROFILES)
+        self.assertEqual(len(phrases(full, "дайвить\nАпать таверну\nМой термин").splitlines()), 455)
         self.assertEqual(phrases(none, "Бранн"), b"")
         with self.assertRaises(ValueError):
-            phrases(basic, "\n".join(f"карта {i}" for i in range(59)))
+            phrases(basic, "\n".join(f"карта {i}" for i in range(1001)))
 
     def test_bg_typography(self):
         from bg_text import format_bg
-        self.assertEqual(format_bg("На полях сражений мы не будем опать таверну."),
-                         "На Полях сражений мы не будем апать таверну.")
-        for line in ["Опять таверну закрыли.", "Дай Вите второй наушник.", "Не надо дайвить.",
-                     "Снова копать таверну?", "Не апай таверну.", "Опать в этом примере."]:
-            self.assertEqual(format_bg(line),line)
-        self.assertEqual(format_bg("Опать таверну?"),"Апать таверну?")
+
+        self.assertEqual(
+            format_bg("На полях сражений мы не будем опать таверну."),
+            "На Полях сражений мы не будем апать таверну.",
+        )
+        for line in [
+            "Опять таверну закрыли.",
+            "Дай Вите второй наушник.",
+            "Не надо дайвить.",
+            "Снова копать таверну?",
+            "Не апай таверну.",
+            "Опать в этом примере.",
+        ]:
+            self.assertEqual(format_bg(line), line)
+        self.assertEqual(format_bg("Опать таверну?"), "Апать таверну?")

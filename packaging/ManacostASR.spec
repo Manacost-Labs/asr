@@ -7,7 +7,7 @@ voice = 'voice.exe' if sys.platform == 'win32' else 'voice'
 data = [(str(root / 'models' / f), 'models') for f in ('en-ru-uk.tzf', 'silero_vad.onnx')]
 data += [(str(root / 'data' / f), 'data') for f in ('bg_full.json', 'bg_core_64.json', 'cards.json.gz')]
 data += [(str(p), 'licenses') for p in (root / 'packaging').glob('*.txt')]
-data += copy_metadata('miniaudio') + copy_metadata('cffi')
+data += copy_metadata('miniaudio') + copy_metadata('cffi') + copy_metadata('PySide6-Essentials') + copy_metadata('shiboken6')
 a = Analysis([str(root / 'desktop.py')], pathex=[str(root)],
              binaries=[(str(root / 'target/release' / voice), '.')],
              datas=data, hiddenimports=['miniaudio', '_cffi_backend'])
@@ -17,4 +17,4 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='ManacostASR',
 coll = COLLECT(exe, a.binaries, a.datas, name='ManacostASR', upx=False)
 if sys.platform == 'darwin':
     app = BUNDLE(coll, name='ManacostASR.app', bundle_identifier='ru.manacost.dictation',
-                 info_plist={'NSMicrophoneUsageDescription': 'Для локальной диктовки при удержании кнопки записи.'})
+                 info_plist={'NSMicrophoneUsageDescription': 'Для локальной диктовки по команде пользователя.'})

@@ -1,13 +1,14 @@
-"""Run three independent local decodes for each numbered recording."""
+"""Run four independent local decodes for each numbered recording."""
+
 import argparse
 import csv
 import json
 import math
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import wave
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / "target/release" / ("manacost-asr.exe" if os.name == "nt" else "manacost-asr")
@@ -24,15 +25,21 @@ def profiles():
         sets.append(phrases)
     if not set(sets[1]).issubset(sets[2]):
         raise ValueError("Full profile must include core")
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from catalog import card_lines
+
+    sets.append(sets[-1] + card_lines().splitlines())
     return sets
 
 
 def read_pcm(file):
     with wave.open(str(file), "rb") as w:
-        if (w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getcomptype()) != (16000,1,2,"NONE"):
+        if (w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getcomptype()) != (16000, 1, 2, "NONE"):
             raise ValueError(f"{file}: expected 16 kHz mono PCM16")
         frames = w.getnframes()
-        if not 0 < frames <= 120*16000:
+        if not 0 < frames <= 120 * 16000:
             raise ValueError(f"{file}: invalid duration")
         data = w.readframes(frames)
         if len(data) != 2 * frames:
@@ -41,8 +48,9 @@ def read_pcm(file):
 
 
 def decode(model, vad, hints, score, audio):
-    result = subprocess.run([BINARY, model, vad, hints, str(score)], input=audio,
-                            stdout=subprocess.PIPE, check=True, timeout=300)
+    result = subprocess.run(
+        [BINARY, model, vad, hints, str(score)], input=audio, stdout=subprocess.PIPE, check=True, timeout=300
+    )
     return result.stdout.decode("utf-8").strip() or "∅"
 
 
@@ -63,12 +71,12 @@ def compare(folder, output, model, vad, score, runner=decode):
             if not wav.is_file():
                 continue
             pcm = read_pcm(wav)
-            results.append(row[:4] + [runner(model,vad,h,score,pcm) for h in hints])
+            results.append(row[:4] + [runner(model, vad, h, score, pcm) for h in hints])
     if not results:
         raise ValueError("No matching recordings. Use 01.wav through 50.wav")
     output.parent.mkdir(exist_ok=True, parents=True)
     with output.open("x", encoding="utf-8-sig", newline="") as out:
-        csv.writer(out, delimiter=";").writerows([head, *results])
+        csv.writer(out, delimiter=";").writerows([head[:7] + ["Весь Hearthstone"], *results])
     return len(results)
 
 
