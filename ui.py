@@ -283,3 +283,10 @@ QDialog#review QCheckBox::indicator {width:15px;height:15px;border:1px solid #57
 QDialog#review QCheckBox::indicator:checked {background:#68eac2;border:3px solid #245047;width:11px;height:11px;}
 QPushButton#flat:disabled {background:transparent;}
 """
+
+PATHS["file"] = "M5 3h9l5 5v13H5zM14 3v6h5M8 14v2m4-4v6m4-4v2"
+STYLE += """
+QProgressBar {background:#334154;border:0;border-radius:5px;}
+QProgressBar::chunk {background:#68eac2;border-radius:5px;}
+"""
+STYLE += "QStackedWidget#transcript {background:transparent;}"

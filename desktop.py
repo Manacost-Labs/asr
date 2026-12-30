@@ -1,5 +1,6 @@
 """Manacost ASR desktop for Windows and macOS."""
 
+import platform as system_platform
 import sys
 import time
 from datetime import datetime
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QPlainTextEdit,
+    QProgressBar,
     QScrollArea,
     QStackedWidget,
     QSystemTrayIcon,
@@ -65,6 +67,8 @@ from ui import (
     panel,
 )
 
+APPLE_GPU = sys.platform == "darwin" and system_platform.machine() == "arm64"
+
 PAGES = ("Диктовка", "Карты", "Мои слова", "История", "Настройки", "Исправления", "Кнопки")
 GLYPHS = ("mic", "cards", "book", "history", "settings", "learn", "key")
 
@@ -75,6 +79,8 @@ def pretty(n):
 
 def stamp(seconds):
     s = int(seconds)
+    if s >= 3600:
+        return f"{s // 3600}:{(s // 60) % 60:02d}:{s % 60:02d}"
     return f"{s // 60:02d}:{s % 60:02d}"
 
 
@@ -143,6 +149,10 @@ class Window(QMainWindow):
         self.pick = None
         self.capture = Capture(backend.send)
         self.phase = "loading"
+        self.preview_token = 0
+        self.next_preview = 0
+        self.awaiting_preview = False
+        self.discard = False
         self.key = None
         self.target = None
         self.session = []
@@ -188,8 +198,9 @@ class Window(QMainWindow):
             self.nav[i] = b
             left.addWidget(b)
         left.addSpacing(10)
-        left.addWidget(label("   TinyASR   ·   RU", "dim"))
-        left.addWidget(label("   Версия 0.3   /   Офлайн", "muted"))
+        self.device_label = label("   TinyASR   ·   RU", "dim")
+        left.addWidget(self.device_label)
+        left.addWidget(label("   Версия 0.4   /   Офлайн", "muted"))
         area = box(None, False, 0, 17)
         area.setContentsMargins(30, 25, 30, 22)
         shell.addLayout(area, 1)
@@ -200,6 +211,10 @@ class Window(QMainWindow):
         self.state = label("Подготовка…", "pill")
         self.panel_btn = button(" Панель", lambda: self.show_bar.toggle(), "voice")
         self.panel_btn.setToolTip("Плавающие кнопки поверх других окон")
+        self.file_btn = button(" Аудиофайл", self.open_audio, "file")
+        self.file_btn.setEnabled(False)
+        self.file_btn.setToolTip("Распознать WAV, MP3, FLAC или Ogg Vorbis")
+        heading.addWidget(self.file_btn)
         heading.addWidget(self.panel_btn)
         heading.addWidget(self.state)
         area.addLayout(heading)
@@ -272,6 +287,12 @@ class Window(QMainWindow):
         self.profile.setFixedWidth(222)
         top.addWidget(self.profile)
         body.addLayout(top)
+        self.file_progress = QProgressBar()
+        self.file_progress.setRange(0, 1000)
+        self.file_progress.setTextVisible(False)
+        self.file_progress.setFixedHeight(10)
+        self.file_progress.hide()
+        body.addWidget(self.file_progress)
         self.wave = Wave()
         self.wave.setMinimumHeight(83)
         self.wave.setMaximumHeight(155)
@@ -301,7 +322,9 @@ class Window(QMainWindow):
         card = panel()
         cardbody = box(card, False, 19, 10)
         caption = box(None, True)
-        caption.addWidget(label("Расшифровка", "sub"))
+        self.transcript_title = label("Расшифровка", "sub")
+        caption.addWidget(self.transcript_title)
+        self.edit_actions = []
         self.count = label("0 слов", "muted")
         caption.addWidget(self.count)
         caption.addStretch()
@@ -312,6 +335,7 @@ class Window(QMainWindow):
             b = button("", fn, glyph, "flat", DIM)
             b.setToolTip(title)
             b.setAccessibleName(title)
+            self.edit_actions.append(b)
             caption.addWidget(b)
         self.copy_btn = button(" Копировать", self.copy, "copy")
         caption.addWidget(self.copy_btn)
@@ -321,7 +345,16 @@ class Window(QMainWindow):
         self.editor.setPlaceholderText("Здесь появится текст. Его можно отредактировать перед отправкой.")
         self.editor.setMinimumHeight(65)
         self.editor.textChanged.connect(self.counter)
-        cardbody.addWidget(self.editor, 1)
+        self.draft = QPlainTextEdit()
+        self.draft.setObjectName("editor")
+        self.draft.setReadOnly(True)
+        self.draft.setMinimumHeight(65)
+        self.draft.setPlaceholderText("Текст будет уточняться по ходу записи…")
+        self.output = QStackedWidget()
+        self.output.setObjectName("transcript")
+        self.output.addWidget(self.editor)
+        self.output.addWidget(self.draft)
+        cardbody.addWidget(self.output, 1)
         footer = box(None, True)
         self.autopaste = self.switch("paste", True)
         self.autopaste.setAccessibleName("Вставлять в исходное окно")
@@ -468,6 +501,22 @@ class Window(QMainWindow):
             col.addWidget(card)
             return sub
 
+        self.show_preview = self.switch("preview", True)
+        entry(
+            "Живой черновик",
+            "Показывать речь по мере распознавания. Вставляется только итоговый текст.",
+            self.show_preview,
+        )
+        if APPLE_GPU:
+            self.gpu = self.switch("metal", False)
+            self.gpu_hint = entry(
+                "Metal  ·  экспериментально",
+                "Часть энкодера на GPU для длинных фрагментов. Изменения после перезапуска.",
+                self.gpu,
+            )
+            self.gpu.toggled.connect(
+                lambda: self.gpu_hint.setText("Перезапустите Manacost ASR, чтобы применить изменение.")
+            )
         self.fix_names = self.switch("names", True)
         entry(
             "Названия карт",
@@ -989,7 +1038,11 @@ class Window(QMainWindow):
             self.release(self.key)
 
     def cancel(self):
-        if self.phase == "recording":
+        if self.phase == "file":
+            self.discard = True
+            self.backend.stop_file.set()
+            self.note.setText("Отменяю расшифровку…")
+        elif self.phase == "recording":
             self.release(self.key, True)
         elif self.phase == "processing":
             self.discard = True
@@ -1009,16 +1062,37 @@ class Window(QMainWindow):
             {
                 "ready": "●  Готово",
                 "recording": "●  Запись",
+                "file": "Обработка файла…",
                 "processing": "Распознавание…",
                 "sending": "Вставка…",
                 "error": "Ошибка движка",
             }[phase]
         )
+        self.file_btn.setEnabled(ready)
+        file = phase == "file"
+        preview = file or (self.show_preview.isChecked() and phase in ("recording", "processing"))
+        self.transcript_title.setText("Черновик" if preview else "Расшифровка")
+        self.output.setCurrentWidget(self.draft if preview else self.editor)
+        self.draft.setPlaceholderText(
+            "Разбиваю аудио по паузам…" if file else "Текст будет уточняться по ходу записи…"
+        )
+        if not preview:
+            self.draft.clear()
+        self.count.setVisible(not preview)
+        self.copy_btn.setVisible(not preview)
+        for action in self.edit_actions:
+            action.setVisible(not preview)
+        self.file_progress.setVisible(file)
+        self.wave.setVisible(not file)
+        self.record.setVisible(not file)
+        self.key_help.setVisible(not file)
+        self.key_tag.setVisible(not file and self.hot_ok)
+        self.stack.widget(3).setEnabled(ready or phase == "error")
         self.record.setEnabled(live or ready)
         self.record.setText("  Завершить" if live else "  Начать запись")
         self.record.setIcon(icon("stop" if live else "mic", "#391619" if live else "#0b362b"))
         change_style(self.record, "stop" if live else "go")
-        self.abort.setVisible(live or phase in ("processing", "sending"))
+        self.abort.setVisible(file or live or phase in ("processing", "sending"))
         for w in (
             self.profile,
             self.stack.widget(4),
@@ -1041,6 +1115,77 @@ class Window(QMainWindow):
         else:
             self.bubble.hide()
 
+    def open_audio(self):
+        if self.phase != "ready":
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Расшифровать аудиофайл", "", "Аудио (*.wav *.mp3 *.flac *.ogg)"
+        )
+        if path:
+            self.import_audio(Path(path))
+
+    def current_hints(self):
+        learned = [b for a, b in self.rules.rows] if self.use_rules.isChecked() else []
+        return phrases(self.active_profile, self.personal_text, learned)
+
+    def import_audio(self, path):
+        if self.phase != "ready":
+            return
+        self.active_profile = self.profile.currentText()
+        try:
+            hints = self.current_hints()
+        except (ValueError, OSError) as exc:
+            self.note.setText(str(exc))
+            return
+        self.target = None
+        self.key = "file"
+        self.discard = False
+        self.bubble.hide()
+        self.navigate(0)
+        self.file_progress.setRange(0, 1000)
+        self.file_progress.setValue(0)
+        self.draft.clear()
+        self.clock.setText("00:00")
+        self.set_phase("file")
+        self.note.setText(f"Читаю аудио  ·  {path.name[:62]}")
+        self.backend.import_file(path, hints)
+
+    def show_draft(self, text):
+        self.draft.setPlainText(text)
+        bar = self.draft.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
+    def file_event(self, kind, value):
+        if self.phase != "file":
+            return
+        if kind == "file_progress":
+            if self.discard:
+                return
+            elapsed, total, piece = value
+            self.clock.setText(stamp(elapsed))
+            if total > 0:
+                self.file_progress.setValue(min(999, round(elapsed / total * 1000)))
+            if piece:
+                self.show_draft((self.draft.toPlainText() + " " + piece)[-1800:])
+            self.note.setText(
+                "Обработано  ·  " + stamp(elapsed) + (" из " + stamp(total) if total > 0 else "")
+            )
+        elif self.discard or kind == "file_cancel":
+            self.idle("Расшифровка отменена.")
+        elif kind == "file_error":
+            self.idle(value)
+        elif kind == "file_done":
+            text, duration, seconds = value
+            if not text.strip():
+                self.idle("В файле не обнаружена речь.")
+                return
+            self.clock.setText(stamp(duration))
+            self.set_phase("processing")
+            self.result(text, duration)
+            self.note.setText(
+                f"Аудио {stamp(duration)}  ·  Распознано за {seconds:.1f} с  ·  {duration / max(seconds, 0.001):.1f}×"
+            )
+
     def start(self, key):
         if self.phase != "ready":
             return
@@ -1050,8 +1195,7 @@ class Window(QMainWindow):
         if key in ("global", "toggle") and self.autopaste.isChecked():
             self.target = self.get_target()
         try:
-            learned = [b for a, b in self.rules.rows] if self.use_rules.isChecked() else []
-            hints = phrases(self.active_profile, self.personal_text, learned)
+            hints = self.current_hints()
             self.capture.start(hints, device_id=self.device_ids[self.devices.currentIndex()])
         except Exception as exc:
             self.idle(f"Запись не началась. Проверьте микрофон и словарь. {exc}")
@@ -1060,6 +1204,10 @@ class Window(QMainWindow):
                 self.bubble_timer.start(2000)
             return
         self.key = key
+        self.preview_token += 1
+        self.awaiting_preview = False
+        self.next_preview = 10240
+        self.draft.clear()
         self.clock.setText("00:00")
         self.set_phase("recording")
         self.note.setText("Идёт запись. Лимит одной фразы — 2 минуты.")
@@ -1085,7 +1233,7 @@ class Window(QMainWindow):
         if self.bubble.isVisible():
             self.bubble.display("Распознаю…")
 
-    def result(self, text):
+    def result(self, text, file_seconds=None):
         if self.phase != "processing":
             return
         if self.discard or not text.strip():
@@ -1104,10 +1252,19 @@ class Window(QMainWindow):
         self.baseline = text
         self.editor.setPlainText(text)
         if self.keep.isChecked():
-            self.session.insert(0, (datetime.now().strftime("%H:%M"), stamp(self.capture.size / 32000), text))
+            self.session.insert(
+                0,
+                (
+                    datetime.now().strftime("%H:%M"),
+                    stamp(file_seconds if file_seconds is not None else self.capture.size / 32000),
+                    text,
+                ),
+            )
             del self.session[50:]
             self.history()
-        if self.target is not None:
+        if file_seconds is not None:
+            self.idle("Файл распознан.")
+        elif self.target is not None:
             self.send_text(text)
         elif self.copy_after.isChecked() and self.copy_text(text):
             self.idle("Текст скопирован.", "Скопировано")
@@ -1132,7 +1289,26 @@ class Window(QMainWindow):
     def poll(self):
         while not self.backend.events.empty():
             kind, value = self.backend.events.get()
-            if kind == "ready":
+            if kind == "preview":
+                token, text = value
+                if token == self.preview_token:
+                    self.awaiting_preview = False
+                    if self.phase == "recording" and self.show_preview.isChecked():
+                        self.show_draft(text)
+            elif kind.startswith("file_"):
+                self.file_event(kind, value)
+            elif kind == "ready":
+                self.device_label.setText(
+                    "   TinyASR   ·   " + ("Metal + CPU" if value == "metal" else "RU  /  CPU")
+                )
+                if APPLE_GPU and value:
+                    desc = {
+                        "metal": "Проверка пройдена. Metal включён для длинных фрагментов.",
+                        "cpu-unavailable": "Metal недоступен. Используется CPU.",
+                        "cpu-speed": "На контрольном примере CPU был быстрее. Используется CPU.",
+                        "cpu-parity": "Результаты GPU и CPU различаются. Используется CPU.",
+                    }
+                    self.gpu_hint.setText(desc.get(value, "Проверка Metal не пройдена. Используется CPU."))
                 self.idle(
                     self.rules.error
                     or self.words_error
@@ -1151,6 +1327,14 @@ class Window(QMainWindow):
                 self.result(value)
         active = self.phase == "recording"
         if active:
+            if (
+                self.show_preview.isChecked()
+                and not self.awaiting_preview
+                and self.capture.size >= self.next_preview
+            ):
+                self.backend.send(b"P", self.preview_token)
+                self.awaiting_preview = True
+                self.next_preview = self.capture.size + 10240
             duration = self.capture.size / 32000
             self.clock.setText(stamp(duration))
             self.bar.time.setText(stamp(duration))
@@ -1192,7 +1376,8 @@ if __name__ == "__main__":
         bundle_check()
     else:
         app = application()
-        root = Window(Backend())
+        prefs = QSettings("Manacost", "ASR")
+        root = Window(Backend(metal=APPLE_GPU and prefs.value("metal", False, type=bool)), prefs)
         app.aboutToQuit.connect(root.shutdown)
         root.show()
         sys.exit(app.exec())

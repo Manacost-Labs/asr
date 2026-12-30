@@ -70,19 +70,72 @@ def receive(pipe, expected):
     return exact(size).decode("utf-8")
 
 
+def write_frame(pipe, code, payload=b""):
+    pipe.write(struct.pack("<cI", code, len(payload)) + payload)
+    pipe.flush()
+
+
+def transcribe_file(path, hints, stop, exchange, progress):
+    """Feed bounded PCM blocks to the worker. Only finalized text is accumulated."""
+    import miniaudio
+
+    started = time.monotonic()
+    size = 0
+    pieces = []
+    try:
+        info = miniaudio.get_file_info(str(path))
+        blocks = miniaudio.stream_file(str(path), nchannels=1, sample_rate=16000, frames_to_read=32000)
+    except (OSError, miniaudio.MiniaudioError, ValueError) as exc:
+        return ("file_error", f"Не удалось открыть аудиофайл. {exc}")
+    exchange(b"D", hints)
+    try:
+        while not stop.is_set():
+            try:
+                block = next(blocks)
+            except StopIteration:
+                break
+            except (OSError, miniaudio.MiniaudioError, ValueError) as exc:
+                exchange(b"X", b"")
+                return ("file_error", f"Ошибка декодирования аудио. {exc}")
+            audio = bytes(block)
+            if not audio:
+                break
+            size += len(audio)
+            part = exchange(b"B", audio)
+            if part:
+                pieces.append(part)
+            progress((size / 32000, info.duration, part))
+        if stop.is_set():
+            exchange(b"X", b"")
+            return ("file_cancel", None)
+        tail = exchange(b"E", b"")
+        if tail:
+            pieces.append(tail)
+        return ("file_done", (" ".join(pieces), size / 32000, time.monotonic() - started))
+    finally:
+        blocks.close()
+
+
 class Backend:
-    def __init__(self):
+    def __init__(self, metal=False):
         self.commands = queue.SimpleQueue()
         self.events = queue.SimpleQueue()
         self.process = None
+        self.metal = metal
         self.closing = threading.Event()
+        self.stop_file = threading.Event()
         threading.Thread(target=self.run, daemon=True).start()
 
     def send(self, code, payload=b""):
         self.commands.put((code, payload))
 
+    def import_file(self, path, hints):
+        self.stop_file.clear()
+        self.send(b"D", (path, hints))
+
     def close(self):
         self.closing.set()
+        self.stop_file.set()
         self.send(b"Q")
         if self.process is not None and self.process.poll() is None:
             self.process.terminate()
@@ -91,8 +144,11 @@ class Backend:
         try:
             if not WORKER.is_file():
                 raise RuntimeError("Движок не найден. Выполните cargo build --release.")
+            args = [WORKER, ROOT / "models"]
+            if self.metal:
+                args.append("--metal")
             with subprocess.Popen(
-                [WORKER, ROOT / "models"],
+                args,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
@@ -102,17 +158,37 @@ class Backend:
                 if self.closing.is_set():
                     p.terminate()
                     return
+
+                def exchange(code, payload):
+                    write_frame(p.stdin, code, payload)
+                    if code in (b"B", b"E"):
+                        return receive(p.stdout, b"L")
+
                 try:
-                    receive(p.stdout, b"R")
-                    self.events.put(("ready", ""))
-                    while True:
+                    self.events.put(("ready", receive(p.stdout, b"R")))
+                    while not self.closing.is_set():
                         code, data = self.commands.get()
                         if code == b"Q":
                             break
-                        p.stdin.write(struct.pack("<cI", code, len(data)) + data)
-                        p.stdin.flush()
-                        if code == b"F":
-                            self.events.put(("text", receive(p.stdout, b"T")))
+                        if code == b"D":
+                            path, hints = data
+                            event = transcribe_file(
+                                path,
+                                hints,
+                                self.stop_file,
+                                exchange,
+                                lambda progress: self.events.put(("file_progress", progress)),
+                            )
+                            self.events.put(event)
+                        elif code == b"P":
+                            # Never leave unsolicited results in the pipe. Tag every preview
+                            # so a cancelled utterance cannot overwrite the next one.
+                            write_frame(p.stdin, b"P")
+                            self.events.put(("preview", (data, receive(p.stdout, b"P"))))
+                        else:
+                            write_frame(p.stdin, code, data)
+                            if code == b"F":
+                                self.events.put(("text", receive(p.stdout, b"T")))
                 finally:
                     if p.poll() is None:
                         p.terminate()

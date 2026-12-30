@@ -1,55 +1,90 @@
 """Integration check for partial, file, abort and optional Metal protocols."""
+
 import subprocess
 import sys
+import tempfile
 import wave
-from engine import FULL, WORKER, ROOT, phrases, receive
+from pathlib import Path
+
+from engine import FULL, ROOT, WORKER, Backend, phrases, receive
 from tools.smoke import frame
 
 
-def exercise(p,audio,spoken):
+def exercise(p, audio, spoken):
     def send(code, data=b""):
-        p.stdin.write(frame(code,data))
+        p.stdin.write(frame(code, data))
         p.stdin.flush()
 
-    print("Device",receive(p.stdout,b"R") or "cpu")
-    hints=phrases(FULL)
-    send(b"D",hints)
-    send(b"B",bytes(32000))
-    assert not receive(p.stdout,b"L")
+    print("Device", receive(p.stdout, b"R") or "cpu")
+    hints = phrases(FULL)
+    send(b"D", hints)
+    send(b"B", bytes(32000))
+    assert not receive(p.stdout, b"L")
     send(b"X")
-    send(b"S",hints)
-    drafts=[]
-    for i in range(0,len(audio),10240):
-        send(b"A",audio[i:i+10240])
+    send(b"S", hints)
+    drafts = []
+    for i in range(0, len(audio), 10240):
+        send(b"A", audio[i : i + 10240])
         send(b"P")
-        text=receive(p.stdout,b"P")
-        if text and (not drafts or text!=drafts[-1]):
+        text = receive(p.stdout, b"P")
+        if text and (not drafts or text != drafts[-1]):
             drafts.append(text)
     send(b"F")
-    final=receive(p.stdout,b"T")
-    assert bool(drafts)==spoken and bool(final)==spoken
-    print("Live drafts",len(drafts),"final",repr(final))
-    send(b"D",hints)
-    pieces=[]
-    for i in range(0,len(audio),64000):
-        send(b"B",audio[i:i+64000])
-        pieces.append(receive(p.stdout,b"L"))
+    final = receive(p.stdout, b"T")
+    assert bool(drafts) == spoken and bool(final) == spoken
+    print("Live drafts", len(drafts), "final", repr(final))
+    send(b"D", hints)
+    pieces = []
+    for i in range(0, len(audio), 64000):
+        send(b"B", audio[i : i + 64000])
+        pieces.append(receive(p.stdout, b"L"))
     send(b"E")
-    pieces.append(receive(p.stdout,b"L"))
-    assert any(pieces)==spoken
-    print("File",repr(" ".join(filter(None,pieces))))
+    pieces.append(receive(p.stdout, b"L"))
+    assert any(pieces) == spoken
+    print("File", repr(" ".join(filter(None, pieces))))
     send(b"S")
     send(b"P")
-    assert receive(p.stdout,b"P")==""
+    assert receive(p.stdout, b"P") == ""
     send(b"X")
     send(b"Q")
 
 
-if __name__=="__main__":
-    audio=bytes(64000)
-    if len(sys.argv)>1:
+if __name__ == "__main__":
+    audio = bytes(64000)
+    if len(sys.argv) > 1:
         with wave.open(sys.argv[1]) as w:
-            audio=w.readframes(w.getnframes())
-    with subprocess.Popen([WORKER,ROOT/"models","--metal"],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as p:
-        exercise(p,audio,len(sys.argv)>1)
-        assert p.wait(timeout=45)==0
+            audio = w.readframes(w.getnframes())
+    with subprocess.Popen(
+        [WORKER, ROOT / "models", "--metal"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as p:
+        exercise(p, audio, len(sys.argv) > 1)
+        assert p.wait(timeout=45) == 0
+
+    # Exercise the actual Python transport and decoding in a long, bounded-memory job.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "long.wav"
+        with wave.open(str(path), "wb") as out:
+            out.setparams((1, 2, 16000, 0, "NONE", ""))
+            out.writeframes(audio)
+            for _ in range(125):
+                out.writeframes(bytes(32000))
+            out.writeframes(audio)
+        backend = Backend()
+        try:
+            assert backend.events.get(timeout=60)[0] == "ready"
+            backend.import_file(path, phrases(FULL))
+            count = 0
+            while True:
+                k, value = backend.events.get(timeout=90)
+                if k == "file_progress":
+                    count += 1
+                else:
+                    assert k == "file_done", (k, value)
+                    transcript, duration, elapsed = value
+                    assert duration > 120 and bool(transcript) == (len(sys.argv) > 1) and count > 60
+                    if len(sys.argv) > 1:
+                        assert len(transcript.split()) >= 2
+                    print("Long file", duration, "seconds,", count, "blocks", repr(transcript))
+                    break
+        finally:
+            backend.close()

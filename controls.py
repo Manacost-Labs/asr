@@ -62,12 +62,12 @@ class QuickBar(QFrame):
         for a, b in self.buttons.items():
             b.setEnabled(
                 a == "bar"
-                or (a == "cancel" and phase in ("recording", "processing", "sending"))
+                or (a == "cancel" and phase in ("recording", "processing", "sending", "file"))
                 or (a == "toggle" and live)
                 or (phase == "ready" and a != "cancel")
             )
         if not live:
-            self.time.setText("…" if phase in ("processing", "sending") else "00:00")
+            self.time.setText("…" if phase in ("processing", "sending", "file") else "00:00")
 
     def show_bar(self, enabled):
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()

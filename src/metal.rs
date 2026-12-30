@@ -2,6 +2,7 @@
 use std::{ffi::{c_void, c_char, CString}, path::Path, sync::Mutex, time::Instant};
 
 unsafe extern "C" {
+    fn mc_support() -> i32;
     fn mc_create(src: *const c_char, weights: *const *const f32, lengths: *const usize, hidden: u32) -> *mut c_void;
     fn mc_drop(handle: *mut c_void);
     fn mc_encode(handle: *mut c_void, x: *const f32, t: u32, out: *mut f32) -> i32;
@@ -46,7 +47,9 @@ impl Device {
 }
 
 pub fn install(models: &mut tinyasr::Models, path: &Path) -> &'static str {
-    let Some(mut gpu)=Device::load(path) else {return "cpu-unavailable"};
+    // A device may be absent on virtualized Macs even though Metal is linked.
+    if unsafe { mc_support() } == 0 { return "cpu-unavailable"; }
+    let Some(mut gpu)=Device::load(path) else {return "cpu-setup"};
     // Both even and odd lengths exercise padding, residuals and incomplete output tiles.
     let mut faster=false;
     for t in [481, 1024] {

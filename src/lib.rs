@@ -130,6 +130,25 @@ impl Dictation<'_> {
 mod tests {
     use super::*;
     #[test]
+    fn russian_frontend_layout() {
+        let path=Path::new(env!("CARGO_MANIFEST_DIR")).join("models");
+        let model=path.join("en-ru-uk.tzf");
+        let weights=Models::frontend_weights(&model).unwrap();
+        let hidden=weights[9].len();
+        assert_eq!(hidden % 8, 0);
+        assert!(hidden<=1024);
+        assert_eq!(weights.iter().map(Vec::len).collect::<Vec<_>>(),
+            [72,8,32*72,32,128*288,128,128*49,128,hidden*128,hidden,128*hidden,128]);
+        let models=Models::load_file(&model,path.join("silero_vad.onnx")).unwrap();
+        for t in [481, 512] {
+            let input=vec![0.25;t*80];
+            let out=models.reference_front(&input,t).unwrap();
+            assert_eq!(out.len(),((t-5)/2-1)*19*128);
+            assert!(out.iter().all(|v|v.is_finite()));
+        }
+    }
+
+    #[test]
     fn signed_pcm() {
         let v = pcm(&[0,128,0,0,255,127]).unwrap();
         assert_eq!(v, vec![-1.0, 0.0, 32767.0/32768.0]);

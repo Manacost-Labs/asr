@@ -2,6 +2,7 @@
 
 import queue
 import tempfile
+import threading
 from array import array
 from pathlib import Path
 from unittest.mock import patch
@@ -16,6 +17,9 @@ class Stub:
     def __init__(self):
         self.events = queue.SimpleQueue()
         self.events.put(("ready", ""))
+
+    def import_file(self, path, hints):
+        self.stop_file = threading.Event()
 
     def send(self, code, payload=b""):
         if code == b"F":
@@ -173,6 +177,37 @@ def check():
         assert not w.rules.rows
         w.hotkey("bar")
         assert not w.bar.isVisible()
+        w.navigate(0)
+        w.editor.setPlainText("Предыдущий текст")
+        w.record.click()
+        token = w.preview_token
+        w.backend.events.put(("preview", (token, "Черновая фраза")))
+        w.poll()
+        assert w.draft.toPlainText() == "Черновая фраза"
+        assert w.editor.toPlainText() == "Предыдущий текст"
+        w.cancel()
+        w.record.click()
+        w.backend.events.put(("preview", (token, "Старая фраза")))
+        w.poll()
+        assert not w.draft.toPlainText()
+        w.cancel()
+        w.import_audio(path / "example.wav")
+        w.backend.events.put(("file_progress", (30, 150, "Первая часть.")))
+        w.poll()
+        assert w.phase == "file" and w.file_progress.value() == 200
+        w.cancel()
+        assert w.backend.stop_file.is_set()
+        w.backend.events.put(("file_done", ("Прервано", 75, 1)))
+        w.poll()
+        assert w.phase == "ready" and w.editor.toPlainText() == "Предыдущий текст"
+        w.copy_after.setChecked(True)
+        w.profile.setCurrentIndex(0)
+        app.clipboard().setText("не менять")
+        w.import_audio(path / "example.wav")
+        w.backend.events.put(("file_done", ("Не опать таверну.", 180, 2)))
+        w.poll()
+        assert w.phase == "ready" and w.editor.toPlainText() == "Не апать таверну."
+        assert w.clock.text() == "03:00" and app.clipboard().text() == "не менять"
         w.shutdown()
         w.close()
 

@@ -35,6 +35,13 @@ static Pipeline pipeline(id<MTLDevice> d, id<MTLLibrary> lib, NSString *name, un
     return state.threadExecutionWidth == 32 && state.maxTotalThreadsPerThreadgroup >= 256 ? state : nil;
 }
 
+int mc_support(void) {
+    @autoreleasepool {
+        id<MTLDevice> d = MTLCreateSystemDefaultDevice();
+        return d && [d supportsFamily:MTLGPUFamilyApple7];
+    }
+}
+
 void *mc_create(const char *shader, const float *const *weights, const size_t *lengths, unsigned hidden) {
     @autoreleasepool {
         MCFront *f = [MCFront new];
