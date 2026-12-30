@@ -35,6 +35,7 @@ jobs:
       - run: cargo test --release
       - run: cargo build --release
       - run: python tools/smoke.py
+      - run: python -m tools.stream_check
       - name: Window and Russian speech checks
         if: runner.os == 'Linux'
         run: |
@@ -46,6 +47,7 @@ jobs:
           python -m piper -m ru_RU-irina-medium -f /tmp/ru.wav -- 'На полях сражений мы не будем апать таверну. Сейчас лучше собрать триплет.'
           sox /tmp/ru.wav -r 16000 -b 16 -c 1 /tmp/input.wav
           python tools/smoke.py /tmp/input.wav
+          python -m tools.stream_check /tmp/input.wav
       - name: Build a self-contained desktop preview
         if: runner.os != 'Linux' && github.event_name == 'push'
         shell: bash

@@ -16,3 +16,9 @@ See LGPL-3.txt and GPL-3.txt for the GNU Lesser General Public License v3 and it
 Sources: https://download.qt.io/archive/qt/6.8/6.8.3/submodules/
 https://code.qt.io/cgit/pyside/pyside-setup.git/tree/?h=v6.8.3
 Python and miniaudio components are distributed with their own notices.
+
+Selected Metal kernels from tinyasr.blood by Mahimai Raja J, Apache-2.0
+https://github.com/mahimairaja/tinyasr.blood/tree/4bb8cb6bc3c6c031d87e17141e7be017ef6de11a
+Manacost uses only FP32 mm, conv3, im2col3, dw7x4 and their helpers.
+New Objective-C dispatch and Rust integration for the Russian model.
+See BLOOD-NOTICE.txt and BLOOD-LICENSE.txt for credits and license terms.

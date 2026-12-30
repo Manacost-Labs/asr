@@ -1,5 +1,7 @@
 //! Shared model, PCM conversion and Russian session for both desktop and CLI.
 use std::path::Path;
+#[cfg(all(target_os="macos",target_arch="aarch64"))]
+mod metal;
 use tinyasr::{Event, Models, Options, Session, Word};
 
 pub const MAX_BYTES: usize = 120 * 16_000 * 2;
@@ -33,6 +35,21 @@ impl Engine {
         Models::load_file(asr, vad).map(|m| Self(m, std::cell::RefCell::new(None))).map_err(str::to_owned)
     }
 
+    pub fn device(&mut self, _model: &Path) -> &'static str {
+        #[cfg(all(target_os="macos",target_arch="aarch64"))]
+        { metal::install(&mut self.0, _model) }
+        #[cfg(not(all(target_os="macos",target_arch="aarch64")))]
+        { "cpu-platform" }
+    }
+
+    pub fn file(&self, hints: &str) -> Result<tinyasr::Transcription<'_>, String> {
+        let phrases: Vec<_> = hints.lines().filter(|s| !s.trim().is_empty()).collect();
+        if phrases.len()>32768 { return Err("Too many hints".into()); }
+        let mut job=tinyasr::Transcription::new(&self.0,"ru",4)?;
+        job.set_context_phrases(&phrases,0.5);
+        Ok(job)
+    }
+
     pub fn begin(&self, hints: &str, score: f32) -> Result<Dictation<'_>, String> {
         if hints.lines().count() > 32768 || !score.is_finite() || score <= 0.0 {
             return Err("Expected at most 32768 hints and a positive score".into());
@@ -46,7 +63,7 @@ impl Engine {
             session.set_context_phrases(&phrases, score);
             *cache = Some(Cached { input: hints.to_owned(), score, graph: session.prepared_context() });
         }
-        Ok(Dictation { session, text: String::new(), bytes: 0 })
+        Ok(Dictation { session, text: String::new(), draft:Vec::new(), bytes: 0 })
     }
 }
 
@@ -54,13 +71,23 @@ pub struct Dictation<'a> {
     session: Session<'a>,
     text: String,
     bytes: usize,
+    draft: Vec<Word>,
 }
 
 impl Dictation<'_> {
     fn apply(&mut self, events: Vec<Event>) {
         for event in events {
             match event {
-                Event::Commit(words) => append(&mut self.text, words),
+                Event::Commit(words) => {
+                    self.draft.clear();
+                    append(&mut self.text, words);
+                }
+                // Same live display contract as tinyasr.blood: frozen prefix and
+                // a replaceable open sentence. Never commit speculative words.
+                Event::Partial{mut open, tail} => {
+                    open.extend(tail);
+                    self.draft=open;
+                }
                 Event::Replace(words) => {
                     self.text.clear();
                     append(&mut self.text, words);
@@ -68,6 +95,13 @@ impl Dictation<'_> {
                 _ => {}
             }
         }
+    }
+
+    pub fn preview(&self) -> String {
+        let mut shown=self.text.clone();
+        append(&mut shown,self.draft.clone());
+        let start=shown.char_indices().rev().nth(1199).map_or(0,|(i,_)|i);
+        shown[start..].to_string()
     }
 
     pub fn accepted(&self) -> usize {
