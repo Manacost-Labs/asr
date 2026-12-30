@@ -12,11 +12,12 @@ from engine import FULL, ROOT, WORKER, phrases, receive, write_frame
 from tools.check_bg import distance, found, tokens
 
 
-def main():
+def evaluate(dataset, beams):
     voice = PiperVoice.load("ru_RU-irina-medium.onnx")
     hints = phrases(FULL)
     totals = {}
-    with open(ROOT / "data/bg_test.csv", encoding="utf-8-sig") as f:
+    groups = {}
+    with open(ROOT / "data" / dataset, encoding="utf-8-sig") as f:
         rows = list(csv.reader(f, delimiter=";"))[1:]
     with subprocess.Popen([WORKER, ROOT / "models"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
         assert receive(p.stdout, b"R") == ""
@@ -47,21 +48,26 @@ def main():
                 check=True,
             ).stdout
             ref = tokens(expected)
-            for beam in (4, 8):
+            for beam in beams:
                 write_frame(p.stdin, b"V", bytes([beam]))
                 write_frame(p.stdin, b"S", hints)
-                for i in range(0, len(pcm), 3200):
-                    write_frame(p.stdin, b"A", pcm[i : i + 3200])
+                for i in range(0, len(pcm), 1280):
+                    write_frame(p.stdin, b"A", pcm[i : i + 1280])
                 write_frame(p.stdin, b"F")
                 raw = receive(p.stdout, b"T")
                 fixed = catalog.restore_names(format_bg(format_russian(raw)))
-                print("Pair", num, beam, repr(raw), repr(fixed), flush=True)
+                print(dataset, "Pair", num, beam, repr(raw), repr(fixed), flush=True)
                 if group == "Контроль":
                     assert distance(ref, tokens(fixed)) <= distance(ref, tokens(raw)), (raw, fixed)
                 assert tokens(raw).count("не") == tokens(fixed).count("не")
                 for result, label in ((raw, "raw"), (fixed, "edited")):
                     tally = totals.setdefault((beam, label), Counter())
                     hyp = tokens(result)
+                    part = groups.setdefault((group, beam, label), Counter())
+                    part["words"] += len(ref)
+                    part["errors"] += distance(ref, hyp)
+                    part["utterances"] += 1
+                    part["exact"] += int(hyp == ref)
                     tally["words"] += len(ref)
                     tally["errors"] += distance(ref, hyp)
                     tally["negatives_lost"] += max(0, ref.count("не") - hyp.count("не"))
@@ -73,9 +79,14 @@ def main():
         write_frame(p.stdin, b"Q")
         assert p.wait(timeout=10) == 0
     for key, counts in sorted(totals.items()):
-        print("Speech metrics", key, dict(counts))
+        print("Speech metrics", dataset, key, dict(counts))
         assert counts["words"] > 0 and counts["hits"] > 0
+
+    if dataset == "eval_ru_07.csv":
+        for key, counts in sorted(groups.items()):
+            print("Fresh phrases", key, dict(counts))
 
 
 if __name__ == "__main__":
-    main()
+    evaluate("bg_test.csv", (4, 8))
+    evaluate("eval_ru_07.csv", (4,))

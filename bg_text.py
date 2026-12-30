@@ -83,6 +83,19 @@ TRIPLE = re.compile(
 
 
 def slang(text):
+    # Resolve joined words before the verb rules inspect their right context.
+    text = re.sub(
+        r"\b([ао]пнул(?:а|и)?|апать|апнуть)([ \t]+)тавернув\b",
+        r"\1\2таверну",
+        text,
+        flags=re.I,
+    )
+    text = re.sub(
+        r"\b(доявить|дайвить|дай[ \t]+вить|дайвим|давить)([ \t]+на[ \t]+(?:шестой|пятый|четв[её]ртый)[ \t]+)этир\b",
+        r"\1\2тир",
+        text,
+        flags=re.I,
+    )
     for pattern, target in RULES:
         text = pattern.sub(lambda m: target.capitalize() if m[0][0].isupper() else target, text)
     return TRIPLE.sub(lambda m: m[1] + m[2] + "триплет", text)
@@ -120,7 +133,7 @@ def contextual(line):
     """Ambiguous words require a separate cue within the same sentence."""
     line = re.sub(r"\b(я[ \t]+)паю(?=[ \t]+таверну\b)", r"\1апаю", line, flags=re.I)
     line = re.sub(
-        r"\bа[бп][ \t]+таверн[ые](?=[ \t]+(?:стоит|за|на|обойдётся)\b)",
+        r"\bа[бп][ \t]*таверн[ые](?=[ \t]+(?:стоит|за|на|обойдётся)\b)",
         lambda m: as_case(m, "ап таверны"),
         line,
         flags=re.I,
@@ -138,6 +151,12 @@ def contextual(line):
     )
     if not ANCHOR.search(line):
         return line
+    if re.search(
+        r"\b(?:боевой клич|провокаци[яию]\s+(?:рядом|подальше|слева|справа)|триплет\w*|мурлок\w*|таверн[ауые])\b",
+        line,
+        re.I,
+    ):
+        line = re.sub(r"\bпранн(а|у|ом|е)?\b", lambda m: "Бранн" + (m[1] or "").lower(), line, flags=re.I)
     line = DIVING.sub(lambda m: as_case(m, "дайв" + m[0][3:].lower()), line)
     line = re.sub(r"\bроллем\b", lambda m: as_case(m, "роллим"), line, flags=re.I)
     line = re.sub(
