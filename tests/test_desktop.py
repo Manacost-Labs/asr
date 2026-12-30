@@ -91,9 +91,21 @@ class DesktopTests(unittest.TestCase):
             "Снова копать таверну?",
             "Не апай таверну.",
             "Опать в этом примере.",
+            "Нужно опаять контакты.",
+            "Опять в таверну?",
+            "Запаять таверну из жести.",
         ]:
             self.assertEqual(format_bg(line), line)
         self.assertEqual(format_bg("Опать таверну?"), "Апать таверну?")
+
+    def test_upgrade_transcriptions(self):
+        from bg_text import format_bg
+
+        for phrase in ("опать", "опаять", "апать"):
+            text = f"Сегодня не будем {phrase} таверну."
+            fixed = format_bg(text)
+            self.assertEqual(fixed, "Сегодня не будем апать таверну.")
+            self.assertEqual(format_bg(fixed), fixed)
 
     def test_game_context_is_local(self):
         from bg_text import format_bg

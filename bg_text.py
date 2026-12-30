@@ -2,7 +2,7 @@
 import re
 
 MODE = re.compile(r"\b(поля|полей|полях|полям|полями)(\s+)сражений\b", re.I)
-UPGRADE = re.compile(r"\bопать(?=\s+таверну\b)", re.I)
+UPGRADE = re.compile(r"\bопа(?:я)?ть(?=\s+таверну\b)", re.I)
 # Singular «сражения» is grammatical in unrelated contexts. Require a game
 # anchor within this sentence, never just a matching string elsewhere.
 VARIANT = re.compile(r"\b(полях|полям|полями)(\s+)сражения\b", re.I)
