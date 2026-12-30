@@ -1,0 +1,69 @@
+from array import array
+import io
+import unittest
+from desktop import Capture, LIMIT, PROFILES, phrases, receive
+from tools.smoke import frame
+
+
+class FakeMic:
+    def __init__(self, **options):
+        self.options = options
+        self.closed = False
+
+    def start(self, chunks):
+        self.chunks = chunks
+
+    def close(self):
+        self.closed = True
+
+
+class DesktopTests(unittest.TestCase):
+    def setUp(self):
+        self.queue = []
+        self.mic = Capture(lambda code, data=b'': self.queue.append((code, data)))
+        self.mic.start(b"test", FakeMic)
+        self.device = self.mic.device
+
+    def test_sizes(self):
+        self.assertEqual([len(phrases(p).splitlines()) for p in PROFILES], [454,64,0])
+
+    def test_once(self):
+        self.assertEqual(self.device.options["sample_rate"], 16000)
+        self.assertEqual(self.device.options["nchannels"], 1)
+        self.device.chunks.send(array('h',[1200]*4400))
+        self.assertTrue(self.mic.stop())
+        self.assertFalse(self.mic.stop())
+        self.assertTrue(self.device.closed)
+        self.assertEqual([x[0] for x in self.queue],[b'S',b'A',b'F'])
+
+    def test_escape(self):
+        self.device.chunks.send(array('h',[0]*5000))
+        self.mic.stop(True)
+        self.device.chunks.send(array('h',[1]*100))
+        self.assertEqual([x[0] for x in self.queue],[b'S',b'A',b'X'])
+
+    def test_empty(self):
+        self.assertFalse(self.mic.stop())
+        self.assertEqual(self.queue[-1][0],b'X')
+
+    def test_limit(self):
+        self.mic.size = LIMIT - 2
+        self.device.chunks.send(array('h',[1]*100))
+        self.assertEqual(len(self.queue[-1][1]),2)
+        self.assertTrue(self.mic.stop())
+
+    def test_fail_closed(self):
+        class Broken(FakeMic):
+            def start(self, chunks):
+                raise OSError("permission denied")
+        self.mic.stop()
+        with self.assertRaises(OSError):
+            self.mic.start(b"", Broken)
+        self.assertIsNone(self.mic.device)
+        self.assertEqual(self.queue[-1][0],b'X')
+
+    def test_protocol(self):
+        payload="Не апай таверну".encode()
+        self.assertEqual(receive(io.BytesIO(frame(b'T',payload)),b'T'),payload.decode())
+        with self.assertRaises(RuntimeError):
+            receive(io.BytesIO(frame(b'T',payload)[:-1]),b'T')
