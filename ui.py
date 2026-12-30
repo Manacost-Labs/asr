@@ -8,6 +8,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, QS
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFrame,
@@ -18,11 +19,61 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-MINT = "#65edc2"
-TEXT = "#eef3fb"
-DIM = "#9caabd"
-RED = "#ff898c"
-VIOLET = "#b4a1ff"
+# Icons use semantic colours, resolved when a theme is applied.
+ACCENT = "accent"
+DIM = "dim"
+TEXT = "text"
+DARK = False
+PALETTES = [
+    dict(
+        bg="#f5f6fa",
+        surface="#ffffff",
+        rail="#ffffff",
+        stroke="#e2e4ed",
+        line="#ebecf2",
+        text="#202139",
+        dim="#60657d",
+        soft="#71768e",
+        accent="#6044dc",
+        tint="#eeebff",
+        hover="#f2f3f9",
+        field="#fafafd",
+        off="#c3c6d3",
+        ok="#117d60",
+        okbg="#e2f8ee",
+        red="#bd304e",
+        redbg="#ffeaef",
+        warn="#a35212",
+        shadow="#dee0ef",
+    ),
+    dict(
+        bg="#11121b",
+        surface="#1b1d2b",
+        rail="#171925",
+        stroke="#33364b",
+        line="#303247",
+        text="#f4f3fc",
+        dim="#b8bcd1",
+        soft="#a1a6c1",
+        accent="#b7a4ff",
+        tint="#342b57",
+        hover="#282a3e",
+        field="#141623",
+        off="#5b607e",
+        ok="#7ce7ba",
+        okbg="#15372f",
+        red="#ff9aac",
+        redbg="#482534",
+        warn="#ffc488",
+        shadow="#11121b",
+    ),
+]
+
+
+def tone(key):
+    return PALETTES[DARK].get(key, key)
+
+
 PATHS = {
     "voice": "M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4",
     "mic": "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 10v2a7 7 0 0 0 14 0v-2 M12 19v3 M9 22h6",
@@ -46,8 +97,36 @@ PATHS = {
 }
 
 
-@lru_cache(maxsize=100)
+PATHS["hide"] = "M5 8l7 7 7-7"
+PATHS["learn"] = "M5 4h14v16H5zM8 9h8M8 13h3M14 15l2 2 4-5"
+PATHS["file"] = "M5 3h9l5 5v13H5zM14 3v6h5M8 14v2m4-4v6m4-4v2"
+PATHS["compare"] = "M3 5h7v14H3zM14 5h7v14h-7z"
+PATHS["cpu"] = "M5 5h14v14H5zM9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"
+PATHS["play"] = "M6 4l13 8L6 20z"
+PATHS.update(
+    {
+        "moon": "M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11z",
+        "sun": "M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1 1M18 18l1 1M5 19l1-1M18 6l1-1M17 12a5 5 0 1 1-10 0a5 5 0 1 1 10 0z",
+        "panel": "M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2M11 11h8v6h-8z",
+        "upload": "M5 17v2q0 2 2 2h10q2 0 2-2v-2M12 15V3m-5 5 5-5 5 5",
+        "undo": "M8 5L3 10l5 5M3 10h11a6 6 0 0 1 6 6v2",
+        "redo": "M16 5l5 5-5 5m5-5H10a6 6 0 0 0-6 6v2",
+        "sliders": "M3 8h4m4 0h10M3 16h10m4 0h4M7 8a2 2 0 1 0 4 0a2 2 0 1 0-4 0M13 16a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+        "type": "M2 19L8 4l6 15M4 14h8M15 12q5-4 6 0v7m0-5q-7-1-6 3t6 0",
+        "doc": "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h4",
+        "search": "M16 16l5 5M18 10a8 8 0 1 1-16 0a8 8 0 1 1 16 0",
+        "dots": "M5 12h.2M12 12h.2M19 12h.2",
+        "gear": "M10 3l.5-1h3l.5 2 2 .8 2-1 2.2 2.2-1 2 .8 2 2 .5v3l-2 .5-.8 2 1 2-2.2 2.2-2-1-2 .8-.5 2h-3l-.5-2-2-.8-2 1L3.8 18l1-2-.8-2-2-.5v-3l2-.5.8-2-1-2L6 3.8l2 1 2-.8zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0",
+    }
+)
+
+
 def icon(kind, color=DIM, size=20):
+    return svg_icon(kind, tone(color), size)
+
+
+@lru_cache(maxsize=180)
+def svg_icon(kind, color, size):
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
         f'<path d="{PATHS[kind]}" stroke="{color}" stroke-width="1.8" fill="none" '
@@ -59,7 +138,11 @@ def icon(kind, color=DIM, size=20):
     QSvgRenderer(svg.encode()).render(p)
     p.end()
     px.setDevicePixelRatio(2)
-    return QIcon(px)
+    result = QIcon(px)
+    # Native grey-out can produce white-on-white icons with a custom palette.
+    if color == "#ffffff":
+        result.addPixmap(svg_icon(kind, tone("soft"), size).pixmap(size, size), QIcon.Disabled)
+    return result
 
 
 def mark(size):
@@ -69,12 +152,12 @@ def mark(size):
     p.setRenderHint(QPainter.Antialiasing)
     p.scale(size / 48, size / 48)
     grad = QLinearGradient(0, 0, 44, 48)
-    grad.setColorAt(0, QColor("#9ffbd0"))
-    grad.setColorAt(1, QColor("#36d6bf"))
+    grad.setColorAt(0, QColor("#977aff"))
+    grad.setColorAt(1, QColor("#5836dd"))
     p.setBrush(grad)
     p.setPen(Qt.NoPen)
     p.drawRoundedRect(QRectF(1, 1, 46, 46), 14, 14)
-    p.setPen(QPen(QColor("#092d2b"), 3.6, Qt.SolidLine, Qt.RoundCap))
+    p.setPen(QPen(QColor("#ffffff"), 3.6, Qt.SolidLine, Qt.RoundCap))
     for j, h in enumerate((4, 10, 6, 12, 4)):
         x = 11 + j * 6.5
         p.drawLine(QPointF(x, 24 - h), QPointF(x, 24 + h))
@@ -107,7 +190,9 @@ def button(text, fn, glyph=None, name="action", color=TEXT):
     b.setObjectName(name)
     b.setCursor(Qt.PointingHandCursor)
     if glyph:
-        b.setIcon(icon(glyph, color))
+        b.glyph = glyph
+        b.glyph_color = "#ffffff" if name in ("primary", "go") else color
+        b.setIcon(icon(glyph, b.glyph_color))
         b.setIconSize(QSize(18, 18))
     b.clicked.connect(fn)
     return b
@@ -116,7 +201,7 @@ def button(text, fn, glyph=None, name="action", color=TEXT):
 class Switch(QCheckBox):
     def __init__(self, value=False):
         super().__init__()
-        self.setFixedSize(44, 26)
+        self.setFixedSize(36, 22)
         self.setChecked(value)
         self.setCursor(Qt.PointingHandCursor)
 
@@ -126,21 +211,51 @@ class Switch(QCheckBox):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QColor(TEXT) if self.hasFocus() else Qt.NoPen)
-        p.setBrush(QColor(MINT if self.isChecked() else "#394454"))
-        p.drawRoundedRect(1, 1, 42, 24, 12, 12)
+        if not self.isEnabled():
+            p.setOpacity(0.63)
+        p.setPen(QColor(tone(TEXT)) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(
+            QColor(("#7453f4" if self.isEnabled() else "#9d8bd9") if self.isChecked() else tone("off"))
+        )
+        p.drawRoundedRect(1, 1, 34, 20, 10, 10)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#112b28" if self.isChecked() else TEXT))
-        p.drawEllipse(22 if self.isChecked() else 4, 4, 18, 18)
+        p.setBrush(QColor("#ffffff"))
+        p.drawEllipse(18 if self.isChecked() else 4, 4, 14, 14)
         p.end()
 
 
 class Combo(QComboBox):
+    glyph = None
+
+    def symbol(self, name):
+        self.glyph = name
+        self.setObjectName("choice")
+        self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(2)
+
     def paintEvent(self, event):
-        super().paintEvent(event)
+        if not self.glyph:
+            super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QPen(QColor(DIM), 1.6))
+        if self.glyph:
+            if self.isEnabled() and (self.underMouse() or self.hasFocus()):
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(tone("hover")))
+                p.drawRoundedRect(self.rect(), 9, 9)
+            icon(self.glyph, ACCENT if self.isEnabled() else DIM).paint(
+                p, 8, (self.height() - 18) // 2, 18, 18
+            )
+            p.setPen(QColor(tone(TEXT if self.isEnabled() else DIM)))
+            available = self.width() - 59
+            text = self.currentText()
+            if self.fontMetrics().horizontalAdvance(text) > available:
+                text = {"Системный микрофон": "По умолчанию", "Весь Hearthstone": "Hearthstone"}.get(
+                    text, text
+                )
+            shown = self.fontMetrics().elidedText(text, Qt.ElideRight, max(1, available))
+            p.drawText(34, 0, available, self.height(), Qt.AlignLeft | Qt.AlignVCenter, shown)
+        p.setPen(QPen(QColor(tone(DIM)), 1.6))
         x, y = self.width() - 18, self.height() // 2
         p.drawLine(x - 4, y - 2, x, y + 2)
         p.drawLine(x, y + 2, x + 4, y - 2)
@@ -170,7 +285,7 @@ class Wave(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
         grad = QLinearGradient(0, 0, w, 0)
-        for t, c in ((0, "#29655d"), (0.24, "#63f3bb"), (0.53, "#50d7e7"), (0.78, "#ae94ff"), (1, "#50406d")):
+        for t, c in ((0, "#7951ec"), (0.5, "#ad70f7"), (1, "#5c82ee")):
             grad.setColorAt(t, QColor(c))
         width = 2.5 if self.small else 3.8
         pen = QPen(grad, width, Qt.SolidLine, Qt.RoundCap)
@@ -226,85 +341,85 @@ class Table(QAbstractTableModel):
 
 
 STYLE = """
-QWidget { color: #eef3fb; font-size: 14px; }
-QMainWindow, QWidget#bodyRoot, QStackedWidget { background: #10141d; }
-QFrame#rail { background:#151b27; border-right:1px solid #252e3d; }
-QFrame#panel, QFrame#record { background:#191f2c; border:1px solid #2a3445; border-radius:18px; }
-QFrame#record { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #162d31,stop:0.51 #182633,stop:1 #24223c);border-color:#304053; }
-QFrame#bubble { background:#111c29; border:1px solid #416960; border-radius:21px; }
+QWidget { color:@text; font-size:14px; }
+QMainWindow, QWidget#bodyRoot, QStackedWidget, QDialog#review, QScrollArea {background:@bg;}
+QFrame#rail {background:@rail; border-right:1px solid @stroke;}
+QFrame#panel, QFrame#record {background:@surface;border:1px solid @stroke;border-radius:18px;}
+QFrame#record {background:@tint;}
+QFrame#bubble {background:@surface;border:1px solid @stroke;border-radius:19px;}
+QFrame#divider {background:@line; min-height:1px;max-height:1px;}
+QFrame#vertical {background:@stroke; min-width:1px; max-width:1px;min-height:22px;max-height:22px;}
 QLabel {background:transparent;}
-QLabel#title {font-size:27px;font-weight:700;letter-spacing:-.7px;}
-QLabel#logo {font-size:18px;font-weight:700;}
-QLabel#brand {color:#72e8c1;font-size:11px;letter-spacing:1.9px;font-weight:700;}
+QLabel#title {font-size:28px;font-weight:700;letter-spacing:-.7px;}
+QLabel#logo {font-size:20px;font-weight:700;letter-spacing:-.5px;}
 QLabel#sub {font-size:16px;font-weight:600;}
-QLabel#clock {font-size:33px;font-weight:600;letter-spacing:1px;}
-QLabel#dim { color:#a5b2c7;font-size:13px;}
-QLabel#muted { color:#93a3ba;font-size:12px;}
-QLabel#caption {color:#8495ad;font-size:11px;font-weight:600;letter-spacing:1.1px;}
-QLabel#mint {color:#65edc2;font-size:13px;font-weight:600;}
-QLabel#pill {color:#6beabe;background:#18312e;border-radius:12px;padding:5px 11px;font-size:12px;font-weight:600;}
-QLabel#warning {color:#ffb990;font-size:13px;}
-QLabel#keycap {background:#232e3c;border:1px solid #344357;border-radius:6px;color:#d9e3f2;padding:4px 8px;font-size:12px;}
-QPushButton, QComboBox {background:#263043;border:1px solid #354258; border-radius:9px;padding:9px 14px;font-weight:500;}
-QPushButton:hover, QComboBox:hover {background:#324056;}
-QPushButton:pressed {background:#374862;}
-QPushButton#nav {padding:12px 13px;text-align:left;background:transparent;color:#aab8cd;border:none;border-radius:10px;}
-QPushButton#nav:hover, QPushButton#flat:hover {background:#242e3e;color:white;}
-QPushButton#nav:checked {background:#1b3839;color:#78f3cd;font-weight:600;}
-QPushButton#flat {border:0;background:transparent;padding:7px 9px;color:#b1bfd4;}
-QPushButton#primary, QPushButton#go {color:#0a2b27; background:#67edc3;border:none;font-weight:600;}
-QPushButton#go, QPushButton#stop {border-radius:21px; font-size:15px; padding:13px 27px;min-width:139px;}
-QPushButton#go:hover,QPushButton#primary:hover {background:#9df7d8;}
-QPushButton#stop {background:#ff9899;color:#371015;border:none;}
-QPushButton:disabled,QPushButton#go:disabled,QComboBox:disabled {background:#273142;color:#7a8aa0;}
-QComboBox {padding:8px 32px 8px 12px;min-width:110px;}
+QLabel#clock {font-size:19px;font-weight:600;letter-spacing:1px;}
+QLabel#dim { color:@dim;font-size:13px;}
+QLabel#muted { color:@soft;font-size:12px;}
+QLabel#caption {color:@soft;font-size:11px;font-weight:600;letter-spacing:1px;}
+QLabel#mint {color:@accent;font-size:13px;font-weight:600;}
+QLabel#pill, QLabel#live {color:@ok;background:@okbg;border-radius:12px;padding:5px 11px;font-size:12px;font-weight:600;}
+QLabel#live {color:@red;background:@redbg;}
+QLabel#warning {color:@warn;font-size:13px;}
+QPushButton#keycap {background:@surface;border:1px solid @stroke;border-bottom:2px solid @stroke;border-radius:6px;color:@dim;padding:3px 8px;font-size:12px;font-weight:600;}
+QPushButton, QComboBox {background:@surface;border:1px solid @stroke;border-radius:10px;padding:10px 14px;font-weight:500;}
+QPushButton:hover, QComboBox:hover {background:@hover; border-color:@off;}
+QPushButton:pressed {background:@tint;}
+QPushButton:focus, QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus {border-color:@accent;}
+QPushButton#nav {padding:12px 12px;text-align:left;background:transparent;color:@dim;border:none;border-radius:10px;font-size:14px;}
+QPushButton#nav:hover, QPushButton#flat:hover {background:@hover;color:@text;}
+QPushButton#nav:checked {background:@tint;color:@accent;font-weight:600;}
+QPushButton#flat {border:0;background:transparent;padding:7px 8px;color:@dim;font-size:13px;}
+QPushButton#hardware {text-align:left;background:@field;border:1px solid @stroke;color:@text;font-size:13px;padding:10px;}
+QPushButton#hardware:hover {background:@tint;}
+QPushButton#switchText {background:transparent;border:none;padding:2px 0;color:@dim;font-size:13px;}
+QPushButton#switchText:hover {color:@accent;}
+QPushButton#keycap:hover {color:@accent;border-color:@accent;}
+QPushButton#recorder {border:0;background:transparent;padding:0;}
+QPushButton#primary, QPushButton#go, QPushButton#stop {color:#ffffff;background:#6845e2;border:none;font-weight:600;}
+QPushButton#go, QPushButton#stop {border-radius:12px;font-size:15px;padding:14px 20px;min-width:139px;}
+QPushButton#go:hover,QPushButton#primary:hover {background:#5630d8;}
+QPushButton#stop {background:#db365b;}
+QPushButton:disabled,QPushButton#primary:disabled,QPushButton#go:disabled,QComboBox:disabled {background:@hover;color:@soft;}
+QPushButton#switchText:disabled, QPushButton#flat:disabled, QPushButton#nav:disabled {background:transparent;color:@soft;}
+QPushButton#flat:focus {background:@tint;}
+QPushButton#nav:focus:!checked {background:@hover;}
+QComboBox {padding:8px 31px 8px 12px;min-width:76px;}
+QComboBox#choice {padding:10px 30px 10px 36px;background:transparent;border:none;font-size:14px;}
+QComboBox#choice:hover, QComboBox#choice:focus {background:@hover;}
 QComboBox::drop-down{border:none;width:24px;} QComboBox::down-arrow {image:none;}
-QComboBox QAbstractItemView,QMenu { background:#222d3e; border:1px solid #38445b; selection-background-color:#285052; padding:5px; }
-QMenu::item {padding:8px 18px;} QMenu::item:selected {background:#2b4850;}
-QLineEdit,QPlainTextEdit {background:#141a26;border:1px solid #303c50;border-radius:10px;padding:10px;selection-background-color:#24665d;}
+QComboBox QAbstractItemView, QMenu {background:@surface;border:1px solid @stroke;selection-background-color:@tint;selection-color:@accent;outline:none;padding:6px;}
+QComboBox QAbstractItemView::item {min-height:28px;}
+QMenu::item {padding:8px 18px;} QMenu::item:selected {background:@tint;}
+QMenu::separator {height:1px;background:@stroke;margin:5px;}
+QLineEdit,QPlainTextEdit,QTextBrowser#testReport {background:@surface;border:1px solid @stroke;border-radius:11px;padding:11px;selection-background-color:#7555e8;selection-color:white;}
 QPlainTextEdit {font-size:16px;}
-QPlainTextEdit#editor {background:transparent;border:none;padding:1px;font-size:17px;}
-QLineEdit:focus,QPlainTextEdit:focus{border-color:#4bcaa6;}
-QTableView {background:#191f2c;gridline-color:#283140;border:none;selection-background-color:#214344;selection-color:#acffe0;outline:0;}
-QTableView::item {padding-left:6px;border-bottom:1px solid #283140;}
-QHeaderView::section {background:#202939;color:#aab8cd;padding:10px 6px;border:none;font-size:12px;font-weight:600;}
-QScrollBar:vertical {background:transparent;width:8px;} QScrollBar::handle:vertical {background:#39465b;min-height:32px;border-radius:4px;}
+QPlainTextEdit#editor {background:transparent;border:none;padding:4px 1px;font-size:18px;}
+QTableView {background:@surface;gridline-color:@line;border:none;selection-background-color:@tint;selection-color:@accent;outline:0;}
+QTableView::item {padding-left:6px;border-bottom:1px solid @line;}
+QHeaderView::section {background:@field;color:@dim;padding:11px 6px;border:none;font-size:12px;font-weight:600;}
+QScrollBar:vertical {background:transparent;width:8px;} QScrollBar::handle:vertical {background:@off;min-height:32px;border-radius:4px;}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}
 QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:none;}
-QToolTip {color:white;background:#202b3a;border:1px solid #38445b;padding:5px;}
+QToolTip {color:@text;background:@surface;border:1px solid @stroke;padding:6px;}
+QDialog#review QCheckBox {background:@surface;padding:12px;border-radius:8px;spacing:10px;}
+QDialog#review QCheckBox::indicator {width:15px;height:15px;border:1px solid @dim;border-radius:5px;}
+QDialog#review QCheckBox::indicator:checked {background:@accent;border:3px solid @tint;width:11px;height:11px;}
+QProgressBar {background:@off;border:0;border-radius:5px;}
+QProgressBar::chunk {background:@accent;border-radius:5px;}
+QStackedWidget#transcript {background:transparent;}
 """
 
-PATHS["hide"] = "M5 8l7 7 7-7"
-PATHS["learn"] = "M5 4h14v16H5zM8 9h8M8 13h3M14 15l2 2 4-5"
-STYLE += """
-QDialog#review {background:#10141d;}
-QDialog#review QCheckBox {background:#1b2635;padding:12px;border-radius:8px;spacing:10px;}
-QDialog#review QCheckBox::indicator {width:15px;height:15px;border:1px solid #576d80;border-radius:5px;}
-QDialog#review QCheckBox::indicator:checked {background:#68eac2;border:3px solid #245047;width:11px;height:11px;}
-QPushButton#flat:disabled {background:transparent;}
-"""
 
-PATHS["file"] = "M5 3h9l5 5v13H5zM14 3v6h5M8 14v2m4-4v6m4-4v2"
-STYLE += """
-QProgressBar {background:#334154;border:0;border-radius:5px;}
-QProgressBar::chunk {background:#68eac2;border-radius:5px;}
-"""
-STYLE += "QStackedWidget#transcript {background:transparent;}"
-
-PATHS["compare"] = "M3 5h7v14H3zM14 5h7v14h-7z"
-PATHS["cpu"] = "M5 5h14v14H5zM9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"
-STYLE += """
-QFrame#divider {background:#2c3546; min-height:1px;max-height:1px;}
-QFrame#record {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #162f32,stop:.55 #182735,stop:1 #23283d);border-radius:16px;}
-QLabel#clock {font-size:26px;letter-spacing:0.5px;}
-QPushButton#go, QPushButton#stop {border-radius:13px;font-size:15px; padding:15px 20px;}
-QPushButton#flat:disabled {color:#738399;}
-QPushButton#flat:enabled:hover {color:#86f5d3;}
-QLabel#pill {border-radius:10px;}
-QPushButton#hardware {text-align:left;background:#1e2836;border:1px solid #2c394c;color:#b9cadd;font-size:13px;padding:10px;}
-QPushButton#hardware:hover {background:#2a3848;}
-QPlainTextEdit#editor {font-size:18px;padding:6px 1px;}
-QComboBox {min-width:76px;}
-"""
-
-PATHS["play"] = "M6 4l13 8L6 20z"
+def apply_theme(app, dark):
+    global DARK
+    DARK = dark
+    sheet = STYLE
+    for name, value in sorted(PALETTES[DARK].items(), key=lambda pair: -len(pair[0])):
+        sheet = sheet.replace("@" + name, value)
+    app.setStyleSheet(sheet)
+    for w in QApplication.allWidgets():
+        if isinstance(w, QPushButton) and getattr(w, "glyph", None):
+            w.setIcon(icon(w.glyph, w.glyph_color))
+        if isinstance(w, (Switch, Combo)):
+            w.update()

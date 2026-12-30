@@ -53,14 +53,15 @@ from engine import (
 )
 from learning import Rules, proposals
 from mic_test import MicTest
+from studio import RecordButton, Signal, Transcript
 from ui import (
+    ACCENT,
     DIM,
-    MINT,
-    STYLE,
     Combo,
     Switch,
     Table,
     Wave,
+    apply_theme,
     box,
     button,
     icon,
@@ -73,7 +74,7 @@ NVIDIA = sys.platform == "win32" and system_platform.machine().lower() in ("amd6
 APPLE_GPU = sys.platform == "darwin" and system_platform.machine() == "arm64"
 
 PAGES = ("Диктовка", "Карты", "Мои слова", "История", "Настройки", "Исправления", "Горячие клавиши")
-GLYPHS = ("mic", "cards", "book", "history", "settings", "learn", "key")
+GLYPHS = ("voice", "cards", "book", "history", "gear", "learn", "key")
 
 
 GPU_MODES = ["Автовыбор", "Только CPU", "NVIDIA CUDA"]
@@ -163,6 +164,8 @@ class Window(QMainWindow):
         super().__init__()
         self.backend = backend
         self.prefs = prefs if prefs is not None else QSettings("Manacost", "ASR")
+        self.dark = self.prefs.value("dark", False, type=bool)
+        apply_theme(QApplication.instance(), self.dark)
         self.personal = personal
         self.rules = Rules(personal.with_name("corrections.json"))
         self.applied = []
@@ -184,17 +187,17 @@ class Window(QMainWindow):
         self.tray = None
         self.setWindowTitle("Manacost ASR")
         self.setMinimumSize(920, 640)
-        self.resize(1110, 740)
+        self.resize(1140, 790)
         self.setWindowIcon(QIcon(mark(128)))
         base = QWidget()
         base.setObjectName("bodyRoot")
         self.setCentralWidget(base)
         shell = box(base, True, 0, 0)
         rail = panel("rail")
-        rail.setFixedWidth(208)
+        rail.setFixedWidth(222)
         shell.addWidget(rail)
-        left = box(rail, False, 16, 6)
-        left.setContentsMargins(15, 26, 15, 20)
+        left = box(rail, False, 16, 4)
+        left.setContentsMargins(15, 23, 15, 16)
         brand = box(None, True, 0, 10)
         brand.setContentsMargins(9, 0, 0, 0)
         logo = label()
@@ -202,50 +205,58 @@ class Window(QMainWindow):
         brand.addWidget(logo)
         title = box(None, False, 0, 1)
         title.addWidget(label("Manacost", "logo"))
-        title.addWidget(label("VOICE", "brand"))
+        title.addWidget(label("Voice  /  0.7", "muted"))
         brand.addLayout(title, 1)
         left.addLayout(brand)
-        left.addSpacing(16)
-        left.addWidget(label("   РАБОТА", "caption"))
+        left.addSpacing(24)
+        left.addWidget(label("   ИНСТРУМЕНТЫ", "caption"))
         left.addSpacing(5)
         self.nav = [None] * len(PAGES)
         for i in (0, 3, 1, 2, 5, 6, 4):
             name = PAGES[i]
             if i == 1:
-                self.test_btn = button("  Тест микрофона", self.test_mic, "voice", "nav")
+                self.test_btn = button("  Тест микрофона", self.test_mic, "mic", "nav", DIM)
                 self.test_btn.setEnabled(False)
                 self.test_btn.setToolTip("Проверить скорость и точность распознавания  ·  Ctrl+M")
                 self.test_btn.setIconSize(QSize(20, 20))
                 left.addWidget(self.test_btn)
-                left.addSpacing(12)
+                left.addSpacing(20)
                 left.addWidget(label("   СЛОВАРЬ", "caption"))
             if i == 6:
                 left.addStretch()
+                left.addWidget(panel("divider"))
+                left.addSpacing(6)
             b = button("  " + name, lambda checked=False, n=i: self.navigate(n), GLYPHS[i], "nav")
             b.setCheckable(True)
             b.setIconSize(QSize(20, 20))
             self.nav[i] = b
             left.addWidget(b)
         left.addSpacing(10)
-        self.device_label = button("  Движок…", lambda: self.navigate(4), "cpu", "hardware", MINT)
-        left.addWidget(self.device_label)
-        left.addWidget(label("   Версия 0.6   ·   Офлайн", "muted"))
-        area = box(None, False, 0, 17)
-        area.setContentsMargins(30, 25, 30, 22)
+        self.device_label = button("  Движок…", lambda: self.navigate(4), "cpu", "hardware", ACCENT)
+        bottom = box(None, True, 0, 6)
+        bottom.addWidget(self.device_label, 1)
+        self.theme_btn = button("", self.toggle_theme, None, "hardware")
+        self.theme_btn.setFixedSize(40, 40)
+        self.theme_btn.setStyleSheet("padding:4px;text-align:center;")
+        self.refresh_theme_button()
+        bottom.addWidget(self.theme_btn)
+        left.addLayout(bottom)
+        area = box(None, False, 0, 16)
+        area.setContentsMargins(30, 23, 30, 17)
         shell.addLayout(area, 1)
         heading = box(None, True)
         self.page_title = label("", "title")
         heading.addWidget(self.page_title)
         heading.addStretch()
         self.state = label("Подготовка…", "pill")
-        self.panel_btn = button(" Мини-панель", lambda: self.show_bar.toggle(), "voice")
+        self.panel_btn = button(" Мини-панель", lambda: self.show_bar.toggle(), "panel")
         self.panel_btn.setToolTip("Плавающие кнопки поверх других окон")
-        self.file_btn = button(" Открыть аудио", self.open_audio, "file")
+        self.file_btn = button(" Открыть аудио", self.open_audio, "upload")
         self.file_btn.setEnabled(False)
         self.file_btn.setToolTip("Распознать WAV, MP3, FLAC или Ogg Vorbis")
         heading.addWidget(self.file_btn)
         heading.addWidget(self.panel_btn)
-        heading.insertWidget(1, self.state)
+        heading.insertWidget(1, self.state, 0, Qt.AlignVCenter)
         area.addLayout(heading)
         self.stack = QStackedWidget()
         area.addWidget(self.stack, 1)
@@ -261,10 +272,14 @@ class Window(QMainWindow):
         self.navigate(0)
         self.note = label("Запуск движка…", "dim")
         self.note.setWordWrap(True)
-        self.profile.currentTextChanged.connect(
-            lambda value: self.normalize.setEnabled(self.phase == "ready" and value not in (PLAIN, RUSSIAN))
-        )
-        area.addWidget(self.note)
+
+        status = box(None, True, 0, 7)
+        self.privacy = label()
+        self.privacy.setPixmap(icon("local", DIM).pixmap(17, 17))
+        self.privacy.setToolTip("Обработка на этом компьютере")
+        status.addWidget(self.privacy)
+        status.addWidget(self.note, 1)
+        area.addLayout(status)
         self.bubble_timer = QTimer(self)
         self.bubble_timer.setSingleShot(True)
         self.bubble_timer.timeout.connect(self.bubble.hide)
@@ -288,6 +303,13 @@ class Window(QMainWindow):
                 self.export() if self.stack.currentIndex() == 0 and self.phase in ("ready", "error") else None
             )
         )
+        self.zoom_shortcuts = []
+        for key, delta in (("Ctrl+=", 2), ("Ctrl++", 2), ("Ctrl+-", -2), ("Ctrl+0", 0)):
+            shortcut = QShortcut(QKeySequence(key), self.stack.widget(0))
+            shortcut.activated.connect(
+                lambda change=delta: self.set_size(self.editor_size + change if change else 18)
+            )
+            self.zoom_shortcuts.append(shortcut)
         self.test_shortcut = QShortcut(QKeySequence("Ctrl+M"), self)
         self.test_shortcut.activated.connect(self.test_mic)
         self.refresh_devices()
@@ -295,6 +317,22 @@ class Window(QMainWindow):
         geometry = self.prefs.value("window_geometry")
         if geometry:
             self.restoreGeometry(geometry)
+
+    def refresh_theme_button(self):
+        title = "Светлая тема" if self.dark else "Тёмная тема"
+        self.theme_btn.setIcon(icon("sun" if self.dark else "moon"))
+        self.theme_btn.setToolTip(title)
+        self.theme_btn.setAccessibleName(title)
+
+    def toggle_theme(self):
+        self.dark = not self.dark
+        self.prefs.setValue("dark", self.dark)
+        apply_theme(QApplication.instance(), self.dark)
+        self.refresh_theme_button()
+        self.privacy.setPixmap(icon("local", DIM).pixmap(17, 17))
+        self.wave.update()
+        for i, b in enumerate(self.nav):
+            b.setIcon(icon(GLYPHS[i], ACCENT if b.isChecked() else DIM))
 
     def page(self, name=""):
         page = QWidget()
@@ -318,9 +356,44 @@ class Window(QMainWindow):
 
     def make_voice(self):
         layout = self.page()
-        layout.setSpacing(14)
-        # One place to select the inputs, including the decoding strategy.
-        inputs = box(None, True, 0, 12)
+        layout.setSpacing(17)
+        deck = panel()
+        outer = box(deck, False, 1, 0)
+        self.wave = Signal()
+        body = box(self.wave, False, 0, 6)
+        body.setContentsMargins(20, 0, 20, 11)
+        self.record = RecordButton(self.toggle)
+        self.record.setEnabled(False)
+        self.record.setToolTip("Нажмите для записи, ещё раз — для завершения")
+        body.addStretch()
+        body.addWidget(self.record, 0, Qt.AlignHCenter)
+        self.file_title = label("Расшифровка аудио", "sub")
+        body.addWidget(self.file_title, 0, Qt.AlignCenter)
+        self.file_progress = QProgressBar()
+        self.file_progress.setRange(0, 1000)
+        self.file_progress.setTextVisible(False)
+        self.file_progress.setFixedHeight(10)
+        body.addWidget(self.file_progress)
+        shortcut = box(None, True, 0, 8)
+        shortcut.addStretch()
+        self.key_help = label("Удерживайте", "dim")
+        self.key_tag = button("", lambda: self.navigate(6), None, "keycap")
+        self.key_tag.setToolTip("Настроить горячие клавиши")
+        shortcut.addWidget(self.key_help)
+        shortcut.addWidget(self.key_tag)
+        self.clock = label("00:00", "clock")
+        self.clock.setMinimumWidth(78)
+        self.clock.setAlignment(Qt.AlignCenter)
+        shortcut.addWidget(self.clock)
+        self.abort = button(" Отмена", self.cancel, "close", "flat", DIM)
+        shortcut.addWidget(self.abort)
+        shortcut.addStretch()
+        body.addLayout(shortcut)
+        body.addStretch()
+        outer.addWidget(self.wave, 1)
+        outer.addWidget(panel("divider"))
+        inputs = box(None, True, 0, 8)
+        inputs.setContentsMargins(12, 9, 12, 9)
         self.devices = Combo()
         self.devices.setMinimumContentsLength(8)
         self.devices.setSizeAdjustPolicy(Combo.AdjustToMinimumContentsLengthWithIcon)
@@ -332,66 +405,55 @@ class Window(QMainWindow):
         self.quality.setToolTip(
             "Обычный режим сравнивает 4 варианта, расширенный — 8. Для сложной речи попробуйте оба."
         )
-        for title, field, weight in (
-            ("Микрофон", self.devices, 5),
-            ("Словарь", self.profile, 4),
-            ("Распознавание", self.quality, 3),
+        for title, field, weight, glyph in (
+            ("Микрофон", self.devices, 5, "mic"),
+            ("Словарь", self.profile, 4, "book"),
+            ("Распознавание", self.quality, 3, "sliders"),
         ):
-            group = box(None, False, 0, 5)
-            group.addWidget(label(title, "dim"))
-            line = box(None, True, 0, 4)
+            if field is not self.devices:
+                inputs.addWidget(panel("vertical"), 0, Qt.AlignVCenter)
             field.setAccessibleName(title)
-            line.addWidget(field, 1)
+            field.symbol(glyph)
+            inputs.addWidget(field, weight)
             if field is self.devices:
-                self.reload_btn = button("", self.refresh_devices, "refresh", "flat")
+                self.reload_btn = button("", self.refresh_devices, "refresh", "flat", DIM)
                 self.reload_btn.setToolTip("Обновить список микрофонов")
                 self.reload_btn.setAccessibleName("Обновить список микрофонов")
-                self.reload_btn.setFixedSize(32, 34)
-                line.addWidget(self.reload_btn)
-            group.addLayout(line)
-            inputs.addLayout(group, weight)
-        layout.addLayout(inputs)
-        deck = panel("record")
-        body = box(deck, False, 17, 12)
-        top = box(None, True, 0, 18)
-        self.record = button("  Начать запись", self.toggle, "mic", "go", "#0b362b")
-        self.record.setEnabled(False)
-        top.addWidget(self.record)
-        self.file_progress = QProgressBar()
-        self.file_progress.setRange(0, 1000)
-        self.file_progress.setTextVisible(False)
-        self.file_progress.setFixedHeight(10)
-        self.file_progress.hide()
-        top.addWidget(self.file_progress, 1)
-        self.wave = Wave()
-        self.wave.setFixedHeight(58)
-        top.addWidget(self.wave, 1)
-        self.clock = label("00:00", "clock")
-        top.addWidget(self.clock)
-        self.abort = button("Отмена", self.cancel, "close", "flat")
-        self.abort.hide()
-        top.addWidget(self.abort)
-        body.addLayout(top)
-        shortcut = box(None, True, 0, 7)
-        self.key_help = label("Удерживайте", "dim")
-        self.key_tag = label("", "keycap")
-        shortcut.addWidget(self.key_help)
-        shortcut.addWidget(self.key_tag)
-        shortcut.addStretch()
+                self.reload_btn.setFixedSize(30, 32)
+                inputs.addWidget(self.reload_btn)
+        self.profile.setToolTip("Словарь распознавания")
+        outer.addLayout(inputs)
+        layout.addWidget(deck, 4)
+        switches = box(None, True, 0, 8)
+        switches.setContentsMargins(4, 0, 4, 0)
         self.autopaste = self.switch("paste", True)
         self.autopaste.setAccessibleName("Вставлять в исходное окно")
         self.autopaste.setToolTip(
             "Вставлять итог диктовки по горячей клавише в активное поле через буфер обмена."
         )
-        shortcut.addWidget(self.autopaste)
-        shortcut.addWidget(label("Автовставка", "dim"))
-        shortcut.addSpacing(10)
         self.normalize = self.switch("normalize", True)
         self.normalize.setAccessibleName("Исправлять игровой сленг")
-        shortcut.addWidget(self.normalize)
-        shortcut.addWidget(label("Сленг", "dim"))
-        body.addLayout(shortcut)
-        layout.addWidget(deck)
+        self.normalize.setToolTip("Исправлять лексику Hearthstone и Полей сражений в игровых профилях.")
+        self.append_mode = self.switch("append", False)
+        self.append_mode.setAccessibleName("Добавлять расшифровку с нового абзаца")
+        self.append_mode.setToolTip(
+            "Добавлять каждую запись с нового абзаца. Во внешнее окно вставляется только новая фраза."
+        )
+        for flag, caption in (
+            (self.autopaste, "Автовставка"),
+            (self.normalize, "Игровой сленг"),
+            (self.append_mode, "Дописывать"),
+        ):
+            switches.addWidget(flag)
+            description = button(caption, flag.click, None, "switchText")
+            description.setToolTip(flag.toolTip() or flag.accessibleName())
+            if flag is self.normalize:
+                self.slang_label = description
+                self.profile.currentTextChanged.connect(self.update_slang)
+            switches.addWidget(description)
+            switches.addSpacing(12)
+        switches.addStretch()
+        layout.addLayout(switches)
         card = panel()
         cardbody = box(card, False, 17, 10)
         caption = box(None, True, 0, 7)
@@ -402,7 +464,7 @@ class Window(QMainWindow):
         caption.addWidget(self.count)
         caption.addStretch()
         self.raw_text = ""
-        self.compare_btn = button(" Сравнить", self.compare_text, "compare", "flat", MINT)
+        self.compare_btn = button(" Сравнить", self.compare_text, "compare", "flat", ACCENT)
         self.compare_btn.setToolTip("Посмотреть исходное распознавание и итоговый текст")
         caption.addWidget(self.compare_btn)
         for title, fn, glyph in [
@@ -414,15 +476,13 @@ class Window(QMainWindow):
             b.setAccessibleName(title)
             self.edit_actions.append(b)
             caption.addWidget(b)
-        self.copy_btn = button(" Копировать", self.copy, "copy")
+        self.copy_btn = button(" Копировать", self.copy, "copy", "primary")
         caption.addWidget(self.copy_btn)
         cardbody.addLayout(caption)
         cardbody.addWidget(panel("divider"))
-        self.editor = QPlainTextEdit()
+        self.editor = Transcript()
         self.editor.setObjectName("editor")
-        self.editor.setPlaceholderText(
-            "Начните диктовку или перетащите сюда аудиофайл.\nТекст можно редактировать прямо здесь."
-        )
+        self.editor.setAccessibleName("Редактор расшифровки")
         self.editor.setMinimumHeight(65)
         self.editor.setAcceptDrops(False)
         self.draft = QPlainTextEdit()
@@ -438,22 +498,30 @@ class Window(QMainWindow):
         cardbody.addWidget(self.output, 1)
         cardbody.addWidget(panel("divider"))
         footer = box(None, True, 0, 6)
-        self.append_mode = self.switch("append", False)
-        self.append_mode.setAccessibleName("Добавлять расшифровку с нового абзаца")
-        self.append_mode.setToolTip(
-            "Сохранять текст в редакторе и добавлять каждую запись с нового абзаца. Во внешнее окно вставляется только новая фраза."
-        )
-        footer.addWidget(self.append_mode)
-        footer.addWidget(label("Дописывать", "dim"))
+        self.undo_btn = button("", self.editor.undo, "undo", "flat", DIM)
+        self.redo_btn = button("", self.editor.redo, "redo", "flat", DIM)
+        for action, title in ((self.undo_btn, "Отменить правку"), (self.redo_btn, "Повторить правку")):
+            action.setToolTip(title)
+            action.setAccessibleName(title)
+            action.setEnabled(False)
+            footer.addWidget(action)
+        self.editor.undoAvailable.connect(self.update_undo)
+        self.editor.redoAvailable.connect(self.update_undo)
+        footer.addWidget(panel("vertical"), 0, Qt.AlignVCenter)
+        self.type_btn = button("", self.size_menu, "type", "flat", DIM)
+        self.type_btn.setToolTip("Размер текста")
+        self.type_btn.setAccessibleName("Размер текста")
+        footer.addWidget(self.type_btn)
+        self.set_size(self.prefs.value("editor_size", 18, type=int))
         footer.addStretch()
         self.lookup_btn = button(" Найти карту", self.find_card, "cards", "flat", DIM)
         self.lookup_btn.setToolTip("Выделите фразу в редакторе, чтобы заменить её на название из каталога.")
         footer.addWidget(self.lookup_btn)
-        self.learn_btn = button(" Запомнить правки", self.learn, "learn", "flat", MINT)
+        self.learn_btn = button(" Запомнить правки", self.learn, "learn", "flat", ACCENT)
         self.learn_btn.setToolTip("Исправьте текст, затем выберите замены для следующих записей.")
         footer.addWidget(self.learn_btn)
         cardbody.addLayout(footer)
-        layout.addWidget(card, 1)
+        layout.addWidget(card, 5)
         self.editor.textChanged.connect(self.counter)
         self.editor.selectionChanged.connect(
             lambda: self.lookup_btn.setText(
@@ -461,6 +529,28 @@ class Window(QMainWindow):
             )
         )
         self.counter()
+
+    def update_undo(self):
+        can_edit = self.phase in ("ready", "error")
+        self.undo_btn.setEnabled(can_edit and self.editor.document().isUndoAvailable())
+        self.redo_btn.setEnabled(can_edit and self.editor.document().isRedoAvailable())
+
+    def set_size(self, size):
+        self.editor_size = max(14, min(26, size))
+        self.prefs.setValue("editor_size", self.editor_size)
+        self.type_btn.setToolTip(f"Размер текста · {self.editor_size} px   (Ctrl + / Ctrl −)")
+        for field in (self.editor, self.draft):
+            field.setStyleSheet(f"QPlainTextEdit#editor {{font-size:{self.editor_size}px;}}")
+
+    def size_menu(self):
+        menu = QMenu(self)
+        for n in (14, 16, 18, 20, 22, 24, 26):
+            action = menu.addAction(f"{n} px")
+            action.setCheckable(True)
+            action.setChecked(n == self.editor_size)
+            action.triggered.connect(lambda checked=False, size=n: self.set_size(size))
+        menu.exec(self.type_btn.mapToGlobal(self.type_btn.rect().topLeft()))
+        menu.deleteLater()
 
     def compare_text(self):
         if not self.raw_text or self.phase != "ready":
@@ -531,8 +621,10 @@ class Window(QMainWindow):
         self.use_card = button("Заменить", self.replace_card)
         self.use_card.hide()
         foot.addWidget(self.use_card)
-        foot.addWidget(button(" Название", self.copy_card, "copy"))
-        foot.addWidget(button(" В мои слова", self.favorite, "star", "primary", "#113a31"))
+        self.copy_name = button(" Копировать", self.copy_card, "copy")
+        self.star_name = button(" В мои слова", self.favorite, "star", "primary")
+        foot.addWidget(self.copy_name)
+        foot.addWidget(self.star_name)
         inside.addLayout(foot)
         layout.addWidget(surface, 1)
         self.search_timer = QTimer(self)
@@ -585,12 +677,19 @@ class Window(QMainWindow):
             self.log.horizontalHeader().setSectionResizeMode(i, QHeaderView.Fixed)
             self.log.horizontalHeader().resizeSection(i, 86)
         self.log.doubleClicked.connect(self.reopen)
+        self.log_empty = label("Здесь будут последние расшифровки этого сеанса.", "dim")
+        self.log_empty.setAlignment(Qt.AlignCenter)
+        col.addWidget(self.log_empty, 1)
         col.addWidget(self.log)
         row = box(None, True)
-        row.addWidget(button(" Очистить историю", self.forget, "trash", "flat", DIM))
+        self.clear_history = button(" Очистить историю", self.forget, "trash", "flat", DIM)
+        row.addWidget(self.clear_history)
         row.addStretch()
-        row.addWidget(button(" Копировать", self.copy_history, "copy"))
-        row.addWidget(button("В редактор", self.reopen, None, "primary"))
+        self.copy_row = button(" Копировать", self.copy_history, "copy")
+        self.restore_row = button("В редактор", self.reopen, None, "primary")
+        row.addWidget(self.copy_row)
+        row.addWidget(self.restore_row)
+        self.history()
         col.addLayout(row)
         layout.addWidget(area)
 
@@ -676,7 +775,7 @@ class Window(QMainWindow):
         self.overlay = self.switch("overlay", True)
         entry("Индикатор записи", "Показывать таймер и уровень звука поверх других окон.", self.overlay)
         self.keep = self.switch("history", True)
-        self.keep.toggled.connect(lambda enabled: None if enabled else self.forget())
+        self.keep.toggled.connect(lambda enabled: self.history() if enabled else self.forget())
         entry("История сеанса", "При отключении список сразу очистится.", self.keep)
         self.minimize = self.switch("tray", False)
         entry(
@@ -703,7 +802,7 @@ class Window(QMainWindow):
         self.use_rules = self.switch("apply_rules", True)
         self.use_rules.setAccessibleName("Использовать личные замены")
         top.addWidget(self.use_rules)
-        top.addWidget(label("Применять в игровых профилях", "dim"))
+        top.addWidget(label("Применять личные замены", "dim"))
         top.addStretch()
         self.rule_count = label("", "mint")
         top.addWidget(self.rule_count)
@@ -732,11 +831,15 @@ class Window(QMainWindow):
         self.rule_search.textChanged.connect(self.refresh_rules)
         body.addWidget(self.rule_search)
         self.rule_list, self.rule_model = table(["Распознано", "Заменять на"])
+        self.rule_empty = label("", "dim")
+        self.rule_empty.setAlignment(Qt.AlignCenter)
+        body.addWidget(self.rule_empty, 1)
         body.addWidget(self.rule_list, 1)
         foot = box(None, True)
         foot.addWidget(label("Только на этом устройстве", "muted"))
         foot.addStretch()
-        foot.addWidget(button(" Удалить", self.drop_rule, "trash", "flat"))
+        self.remove_rule = button(" Удалить", self.drop_rule, "trash", "flat")
+        foot.addWidget(self.remove_rule)
         body.addLayout(foot)
         page.addWidget(back, 1)
         self.refresh_rules()
@@ -745,6 +848,13 @@ class Window(QMainWindow):
         key = self.rule_search.text().strip().casefold()
         self.rule_model.replace([p for p in self.rules.rows if key in " ".join(p).casefold()])
         self.rule_count.setText(f"{len(self.rules.rows)} из 1 000")
+        found = bool(self.rule_model.items)
+        self.rule_empty.setText("Совпадений нет" if key else "Сохранённые замены появятся здесь.")
+        self.rule_empty.setVisible(not found)
+        self.rule_list.setVisible(found)
+        self.remove_rule.setEnabled(found)
+        if found:
+            self.rule_list.selectRow(0)
 
     def drop_rule(self):
         item = self.selected(self.rule_list, self.rule_model, 0)
@@ -838,6 +948,8 @@ class Window(QMainWindow):
         if index != 1:
             self.pick = None
             self.use_card.hide()
+        if hasattr(self, "note") and self.phase == "ready" and self.stack.currentIndex() != index:
+            self.note.setText("Звук обрабатывается локально. Записи не сохраняются.")
         self.stack.setCurrentIndex(index)
         self.page_title.setText(PAGES[index])
         self.file_btn.setVisible(index == 0)
@@ -845,7 +957,7 @@ class Window(QMainWindow):
         self.state.setVisible(index == 0)
         for i, b in enumerate(self.nav):
             b.setChecked(i == index)
-            b.setIcon(icon(GLYPHS[i], MINT if i == index else DIM))
+            b.setIcon(icon(GLYPHS[i], ACCENT if i == index else DIM))
         if index == 1:
             self.search()
             self.query.setFocus()
@@ -893,6 +1005,8 @@ class Window(QMainWindow):
         else:
             rows, extra = catalog.search(query, group), 0
         self.cards.replace([(ru, en, num, catalog.GROUPS[g]) for ru, en, num, g in rows])
+        for b in (self.copy_name, self.star_name, self.use_card):
+            b.setEnabled(bool(rows))
         self.found.setText(f"Найдено  ·  {pretty(len(rows))}" if rows else "Нет совпадений")
         if extra:
             self.found.setText(f"Найдено {len(rows)}  ·  На слух {extra}")
@@ -957,6 +1071,20 @@ class Window(QMainWindow):
         q = self.filter_text.text().strip().casefold()
         rows = [r for r in self.session if q in r[2].casefold()]
         self.logmodel.replace(rows)
+        self.log.setVisible(bool(rows))
+        self.log_empty.setVisible(not rows)
+        self.log_empty.setText(
+            "Совпадений нет. Измените запрос."
+            if q
+            else (
+                "Здесь появятся расшифровки этого сеанса."
+                if not hasattr(self, "keep") or self.keep.isChecked()
+                else "История выключена. Включите её в настройках."
+            )
+        )
+        self.copy_row.setEnabled(bool(rows))
+        self.restore_row.setEnabled(bool(rows))
+        self.clear_history.setEnabled(bool(self.session))
         if rows:
             self.log.selectRow(0)
 
@@ -1071,10 +1199,10 @@ class Window(QMainWindow):
             info = next(iter(errors.values()))
         self.hot_status.setText(info)
         hint = errors.get("hold", "Запись по кнопке или через плавающую панель")
-        self.key_help.setText("Удерживайте" if self.hot_ok else hint)
+        self.key_help.setText("или удерживайте" if self.hot_ok else hint)
         self.key_help.setWordWrap(True)
-        self.key_tag.setText(name)
-        self.key_tag.setVisible(self.hot_ok)
+        self.key_tag.setText(name.replace("Space", "Пробел"))
+        self.key_tag.setVisible(self.hot_ok and self.phase == "ready")
 
     def make_tray(self):
         if not QSystemTrayIcon.isSystemTrayAvailable():
@@ -1232,15 +1360,26 @@ class Window(QMainWindow):
         for action in self.edit_actions:
             action.setVisible(not preview)
         self.file_progress.setVisible(file)
-        self.wave.setVisible(not file)
+        self.file_title.setVisible(file)
         self.record.setVisible(not file)
-        self.key_help.setVisible(not file)
-        self.key_tag.setVisible(not file and self.hot_ok)
+        self.key_help.setVisible(ready)
+        self.key_tag.setVisible(ready and self.hot_ok)
         self.stack.widget(3).setEnabled(ready or phase == "error")
         self.record.setEnabled(live or ready)
-        self.record.setText("  Завершить" if live else "  Начать запись")
-        self.record.setIcon(icon("stop" if live else "mic", "#391619" if live else "#0b362b"))
-        change_style(self.record, "stop" if live else "go")
+        self.wave.phase = self.record.phase = phase
+        self.wave.update()
+        self.record.setText(
+            {
+                "ready": "Начать запись",
+                "recording": "Завершить",
+                "error": "Движок недоступен",
+                "processing": "Распознаю…",
+                "sending": "Вставляю текст…",
+            }.get(phase, "Подготовка…")
+        )
+        self.clock.setVisible(file or live or phase == "processing")
+        change_style(self.state, "live" if live or phase == "error" else "pill")
+        self.update_undo()
         self.abort.setVisible(file or live or phase in ("processing", "sending"))
         for w in (
             self.profile,
@@ -1255,7 +1394,13 @@ class Window(QMainWindow):
             self.autopaste,
         ):
             w.setEnabled(ready or phase == "error")
-        self.normalize.setEnabled(ready and self.profile.currentText() not in (PLAIN, RUSSIAN))
+        self.update_slang()
+
+    def update_slang(self):
+        gaming = self.profile.currentText() not in (PLAIN, RUSSIAN)
+        self.normalize.setEnabled(self.phase == "ready" and gaming)
+        self.slang_label.setVisible(gaming)
+        self.normalize.setVisible(gaming)
 
     def idle(self, message, short=""):
         self.pending_text = ""
@@ -1562,7 +1707,7 @@ def application():
     app.setStyle("Fusion")
     if sys.platform == "win32":
         app.setFont(QFont("Segoe UI"))
-    app.setStyleSheet(STYLE)
+    apply_theme(app, False)
     app.setApplicationName("Manacost ASR")
     return app
 

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QDialog, QPlainTextEdit, QProgressBar, QTextBrowse
 
 from benchmark import Trial, compare, recommend, signal_info, words
 from engine import BG, FULL, Capture
-from ui import MINT, Combo, box, button, icon, label, panel
+from ui import Combo, box, button, icon, label, panel, tone
 
 EXAMPLES = {
     "Поля сражений": "На Полях сражений не будем апать таверну. Лучше собрать триплет, зафризить магазин и найти Бранна.",
@@ -71,7 +71,7 @@ class MicTest(QDialog):
         self.example.currentTextChanged.connect(lambda key: self.sample.setPlainText(EXAMPLES[key]))
         col.addWidget(self.sample)
         row = box(None, True, 0, 12)
-        self.record = button(" Записать тест", self.toggle, "mic", "go", "#10382e")
+        self.record = button(" Записать тест", self.toggle, "mic", "go", "#ffffff")
         self.time = label("00:00", "sub")
         self.level = QProgressBar()
         self.level.setFixedHeight(9)
@@ -101,9 +101,6 @@ class MicTest(QDialog):
         self.details = QTextBrowser()
         self.details.setOpenLinks(False)
         self.details.setObjectName("testReport")
-        self.details.setStyleSheet(
-            "QTextBrowser {background:#191f2c; border:1px solid #2a3445; border-radius:14px; padding:12px;}"
-        )
         self.details.setMinimumHeight(124)
         layout.addWidget(self.details, 1)
         footer = box(None, True)
@@ -129,9 +126,9 @@ class MicTest(QDialog):
             if self.nvidia
             else "На этой системе тест измеряет скорость CPU."
         )
-        self.details.setHtml(f"""<p style="font-size:16px;color:{MINT}"><b>Скорость и точность</b></p>
+        self.details.setHtml(f"""<p style="font-size:16px;color:{tone("accent")}"><b>Скорость и точность</b></p>
         <p>Одна запись, прогрев и три замера. {compare_line}</p>
-        <p style="color:#a5b2c7">Ошибки считаются по словам без учёта регистра, пунктуации и различий е/ё.
+        <p style="color:{tone("dim")}">Ошибки считаются по словам без учёта регистра, пунктуации и различий е/ё.
         Запись хранится в памяти до закрытия теста. Текст никуда не вставляется.</p>""")
         self.results = []
         self.report = ""
@@ -162,8 +159,8 @@ class MicTest(QDialog):
         self.record.setText(
             " Завершить" if live else (" Записать заново" if self.audio else " Записать тест")
         )
-        self.record.setIcon(icon("stop" if live else "mic", "#10382e"))
-        self.record.setStyleSheet("background:#ff9999;" if live else "")
+        self.record.setIcon(icon("stop" if live else "mic", "#ffffff"))
+        self.record.setStyleSheet("background:#dc3252;" if live else "")
         self.retry.setVisible(ready and bool(self.audio))
         self.cancel.setVisible(not ready)
         self.copy.setEnabled(ready and bool(self.report))
@@ -303,7 +300,7 @@ class MicTest(QDialog):
             "Образец — " + reference,
         ]
         html = [
-            f'<span style="color:#b9c9de">{escape(self.signal)}   ·   Медиана трёх замеров   ·   Скорость относительно длительности записи</span>'
+            f'<span style="color:{tone("dim")}">{escape(self.signal)}   ·   Медиана трёх замеров   ·   Скорость относительно длительности записи</span>'
         ]
         scores = []
         for r in self.results:
@@ -321,9 +318,9 @@ class MicTest(QDialog):
             measures = f"Ошибки по словам   {len(score.differences)} на {score.total}   ·   WER {score.wer:.1%}   ·   до правок {raw.wer:.1%}"
             diff = "   ·   ".join(score.differences) or "Совпадение по всем словам"
             text = edited or "Речь не обнаружена"
-            color = "#ffbc91" if score.differences else MINT
+            color = tone("warn") if score.differences else tone("accent")
             html.append(
-                f'<div style="font-size:16px;color:{MINT}"><b>{header}</b></div><div style="color:#b9c9de">{measures}</div><div>{escape(text)}</div><div style="color:{color}">{escape(diff)}</div>'
+                f'<div style="font-size:16px;color:{tone("accent")}"><b>{header}</b></div><div style="color:{tone("dim")}">{measures}</div><div>{escape(text)}</div><div style="color:{color}">{escape(diff)}</div>'
             )
             lines.extend([header, measures, "Распознано — " + r.raw, "После правок — " + text, diff])
             if r.encodes:

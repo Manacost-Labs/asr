@@ -10,6 +10,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QSettings
 
 from benchmark import Reading
+from controls import changed_words
 from desktop import PLAIN, Window, application
 from mic_test import MicTest
 from tests.test_desktop import FakeMic
@@ -70,6 +71,27 @@ def check():
         app.processEvents()
         w.poll()
         assert w.phase == "ready" and w.hot_ok
+        assert changed_words("🎤 опать таверну", "🎤 апать таверну") == [[(3, 8)], [(3, 8)]]
+        assert changed_words("не апать", "апать") == [[(0, 2)], []]
+        assert w.record.isEnabled() and w.wave.isVisible()
+        w.theme_btn.click()
+        assert w.dark and prefs.value("dark", type=bool)
+        w.set_size(22)
+        w.editor.insertPlainText("Правка")
+        assert w.undo_btn.isEnabled()
+        w.undo_btn.click()
+        assert w.redo_btn.isEnabled() and not w.editor.toPlainText()
+        w.redo_btn.click()
+        assert w.editor.toPlainText() == "Правка"
+        w.editor.clear()
+        w.set_size(18)
+        w.theme_btn.click()
+        assert not w.dark
+        w.key_tag.click()
+        assert w.stack.currentIndex() == 6
+        w.navigate(3)
+        assert w.log_empty.isVisible() and not w.copy_row.isEnabled()
+        w.navigate(0)
         w.shortcut.setCurrentText("F9")
         assert not w.hot_ok and w.hot_status.text() == "Занято"
         w.shortcut.setCurrentText("F8")
@@ -219,7 +241,7 @@ def check():
         assert w.editor.toPlainText() == "Не апать таверну."
         w.append_mode.setChecked(True)
         w.profile.setCurrentText("Русская речь")
-        assert not w.normalize.isEnabled()
+        assert not w.normalize.isEnabled() and w.normalize.isHidden()
         w.quality.setCurrentIndex(1)
         with patch.object(w.backend, "send", wraps=w.backend.send) as spy:
             w.import_audio(path / "example.wav")

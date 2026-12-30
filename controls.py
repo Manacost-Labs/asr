@@ -1,10 +1,20 @@
 """Focus-preserving toolbar and local correction review."""
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QCursor, QGuiApplication
-from PySide6.QtWidgets import QCheckBox, QDialog, QFrame, QScrollArea, QWidget
+import re
+from difflib import SequenceMatcher
 
-from ui import TEXT, box, button, icon, label, panel
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QCursor, QGuiApplication, QTextCursor
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QFrame,
+    QScrollArea,
+    QTextEdit,
+    QWidget,
+)
+
+from ui import TEXT, box, button, icon, label, panel, tone
 
 
 class QuickBar(QFrame):
@@ -14,7 +24,7 @@ class QuickBar(QFrame):
         )
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setFixedSize(392, 62)
+        self.setFixedSize(398, 62)
         self.owner = owner
         self.drag = None
         self.placed = False
@@ -27,7 +37,7 @@ class QuickBar(QFrame):
         row.addWidget(grip)
         self.buttons = {}
         self.time = label("00:00", "mint")
-        self.time.setFixedWidth(46)
+        self.time.setFixedWidth(52)
         for action, title, glyph in (
             ("toggle", "Начать или завершить диктовку", "mic"),
             ("cancel", "Отмена", "close"),
@@ -43,7 +53,7 @@ class QuickBar(QFrame):
                 lambda checked=False, a=action: owner.hotkey(a),
                 glyph,
                 "primary" if main else "flat",
-                "#113a31" if main else TEXT,
+                "#ffffff" if main else TEXT,
             )
             b.setFixedSize(40, 38)
             b.setFocusPolicy(Qt.NoFocus)
@@ -57,8 +67,8 @@ class QuickBar(QFrame):
 
     def set_phase(self, phase):
         live = phase == "recording"
-        self.buttons["toggle"].setIcon(icon("stop" if live else "mic", "#113a31"))
-        self.buttons["toggle"].setStyleSheet("background:#ff9899;padding:5px;" if live else "padding:5px;")
+        self.buttons["toggle"].setIcon(icon("stop" if live else "mic", "#ffffff"))
+        self.buttons["toggle"].setStyleSheet("background:#d52a50;padding:5px;" if live else "padding:5px;")
         for a, b in self.buttons.items():
             b.setEnabled(
                 a == "bar"
@@ -135,6 +145,30 @@ class Review(QDialog):
         return [pair for check, pair in self.options if check.isChecked()]
 
 
+def changed_words(before, after):
+    """Align short transcripts and map word offsets to Qt's UTF-16 indices."""
+    if max(len(before), len(after)) > 30000:
+        return [], []
+    parts = [list(re.finditer(r"\w+|[^\w\s]", s)) for s in (before, after)]
+    if any(len(side) > 2000 for side in parts):
+        return [], []
+    offsets = []
+    for text in (before, after):
+        table = [0]
+        for c in text:
+            table.append(table[-1] + 1 + (ord(c) > 65535))
+        offsets.append(table)
+    changes = [[], []]
+    words = [[m[0] for m in side] for side in parts]
+    for op, a, b, c, d in SequenceMatcher(None, *words, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        for i, (start, end) in enumerate(((a, b), (c, d))):
+            if start < end:
+                changes[i].append((offsets[i][parts[i][start].start()], offsets[i][parts[i][end - 1].end()]))
+    return changes
+
+
 class Comparison(QDialog):
     """Review raw speech before replacing the editor. No clipboard or paste side effects."""
 
@@ -148,12 +182,23 @@ class Comparison(QDialog):
         col = box(self, False, 22, 16)
         col.addWidget(label("Что изменилось", "title"))
         text = box(None, True, 0, 14)
-        for name, value in (("Распознано", raw), ("В редакторе", edited)):
+        changed = changed_words(raw, edited)
+        for side, (name, value) in enumerate((("Распознано", raw), ("В редакторе", edited))):
             part = box(None, False, 0, 8)
             part.addWidget(label(name, "mint" if value == edited else "dim"))
             view = QPlainTextEdit()
             view.setReadOnly(True)
             view.setPlainText(value)
+            highlights = []
+            for start, end in changed[side]:
+                span = QTextEdit.ExtraSelection()
+                span.cursor = view.textCursor()
+                span.cursor.setPosition(start)
+                span.cursor.setPosition(end, QTextCursor.KeepAnchor)
+                span.format.setBackground(QColor(tone("okbg" if side else "redbg")))
+                span.format.setForeground(QColor(tone("ok" if side else "red")))
+                highlights.append(span)
+            view.setExtraSelections(highlights)
             part.addWidget(view)
             text.addLayout(part)
         col.addLayout(text, 1)
