@@ -2,6 +2,10 @@
 use std::path::Path;
 #[cfg(all(target_os="macos",target_arch="aarch64"))]
 mod metal;
+#[cfg(all(windows,target_arch="x86_64"))]
+mod cuda;
+#[cfg(any(all(target_os="macos",target_arch="aarch64"),all(windows,target_arch="x86_64")))]
+mod gpu;
 use tinyasr::{Event, Models, Options, Session, Word};
 
 pub const MAX_BYTES: usize = 120 * 16_000 * 2;
@@ -36,25 +40,29 @@ impl Engine {
     }
 
     pub fn device(&mut self, _model: &Path) -> &'static str {
-        #[cfg(all(target_os="macos",target_arch="aarch64"))]
-        { metal::install(&mut self.0, _model) }
-        #[cfg(not(all(target_os="macos",target_arch="aarch64")))]
+        #[cfg(any(all(target_os="macos",target_arch="aarch64"),all(windows,target_arch="x86_64")))]
+        { gpu::install(&mut self.0, _model) }
+        #[cfg(not(any(all(target_os="macos",target_arch="aarch64"),all(windows,target_arch="x86_64"))))]
         { "cpu-platform" }
     }
 
-    pub fn file(&self, hints: &str) -> Result<tinyasr::Transcription<'_>, String> {
+    pub fn file(&self, hints: &str, beam: usize) -> Result<tinyasr::Transcription<'_>, String> {
         let phrases: Vec<_> = hints.lines().filter(|s| !s.trim().is_empty()).collect();
         if phrases.len()>32768 { return Err("Too many hints".into()); }
-        let mut job=tinyasr::Transcription::new(&self.0,"ru",4)?;
+        let mut job=tinyasr::Transcription::new(&self.0,"ru",beam)?;
         job.set_context_phrases(&phrases,0.5);
         Ok(job)
     }
 
     pub fn begin(&self, hints: &str, score: f32) -> Result<Dictation<'_>, String> {
+        self.live(hints,score,4)
+    }
+
+    pub fn live(&self, hints:&str, score:f32, beam:usize) -> Result<Dictation<'_>, String> {
         if hints.lines().count() > 32768 || !score.is_finite() || score <= 0.0 {
             return Err("Expected at most 32768 hints and a positive score".into());
         }
-        let mut session = Session::new(&self.0, "ru", Options::default())?;
+        let mut session = Session::new(&self.0, "ru", Options {beam, ..Options::default()})?;
         let mut cache = self.1.borrow_mut();
         if let Some(entry) = cache.as_ref().filter(|x| x.input == hints && x.score == score) {
             session.reuse_context(entry.graph.clone());

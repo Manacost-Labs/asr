@@ -15,7 +15,11 @@ def exercise(p, audio, spoken):
         p.stdin.write(frame(code, data))
         p.stdin.flush()
 
-    print("Device", receive(p.stdout, b"R") or "cpu")
+    device = receive(p.stdout, b"R") or "cpu"
+    print("Device", device)
+    if sys.platform == "win32":
+        assert device in ("cuda", "cpu-unavailable", "cpu-setup", "cpu-parity", "cpu-speed", "cpu-device")
+    send(b"V", bytes([8]))
     hints = phrases(FULL)
     send(b"D", hints)
     send(b"B", bytes(32000))
@@ -55,7 +59,9 @@ if __name__ == "__main__":
         with wave.open(sys.argv[1]) as w:
             audio = w.readframes(w.getnframes())
     with subprocess.Popen(
-        [WORKER, ROOT / "models", "--metal"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        [WORKER, ROOT / "models", "--cuda" if sys.platform == "win32" else "--metal"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
     ) as p:
         exercise(p, audio, len(sys.argv) > 1)
         assert p.wait(timeout=45) == 0

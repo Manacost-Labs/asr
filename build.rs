@@ -3,6 +3,13 @@ use std::{env, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=metal/frontend.m");
     println!("cargo:rerun-if-changed=metal/frontend.metal");
+    if env::var("TARGET").unwrap().starts_with("x86_64-pc-windows") {
+        println!("cargo:rerun-if-changed=cuda/frontend.cu");
+        println!("cargo:rerun-if-changed=tools/ptx.py");
+        let ptx=PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("frontend.ptx");
+        assert!(Command::new("python").arg("tools/ptx.py").arg(ptx).status().unwrap().success(),
+                "Cannot compile CUDA kernels. Install requirements.txt with this Python interpreter.");
+    }
     if env::var("TARGET").unwrap() != "aarch64-apple-darwin" { return; }
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let object = dir.join("frontend.o");

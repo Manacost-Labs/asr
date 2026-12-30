@@ -8,11 +8,12 @@ fn run() -> Result<(), String> {
     let dir = std::path::Path::new(&dir);
     let model=dir.join("en-ru-uk.tzf");
     let mut engine = Engine::load(&model, dir.join("silero_vad.onnx"))?;
-    let status=if std::env::args_os().nth(2).as_deref()==Some(std::ffi::OsStr::new("--metal")) {
+    let status=if std::env::args_os().skip(2).any(|s| s==if cfg!(windows) {"--cuda"} else {"--metal"}) {
         engine.device(&model)
     } else { "" };
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
+    let mut beam=4;
     let mut active = None;
     let mut file=None;
     let mut send = |code: u8, data: &[u8]| -> Result<(), String> {
@@ -31,9 +32,12 @@ fn run() -> Result<(), String> {
         let mut data = vec![0; n];
         input.read_exact(&mut data).map_err(|e| e.to_string())?;
         match header[0] {
+            b'V' if active.is_none() && file.is_none() && matches!(data.as_slice(), [4] | [8]) => {
+                beam=data[0] as usize;
+            }
             b'D' if active.is_none() && file.is_none() => {
                 let hints=std::str::from_utf8(&data).map_err(|e|e.to_string())?;
-                file=Some(engine.file(hints)?);
+                file=Some(engine.file(hints,beam)?);
             }
             b'B' | b'E' if file.is_some() => {
                 let job=file.as_mut().unwrap();
@@ -45,7 +49,7 @@ fn run() -> Result<(), String> {
             }
             b'S' if active.is_none() && file.is_none() => {
                 let hints = std::str::from_utf8(&data).map_err(|e| e.to_string())?;
-                active = Some(engine.begin(hints, 0.5)?);
+                active = Some(engine.live(hints, 0.5,beam)?);
             }
             b'P' if n==0 => {
                 let draft=active.as_ref().ok_or("No session")?.preview();
