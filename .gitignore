@@ -1,0 +1,11 @@
+/target/
+/vendor/
+/models/
+/recordings/
+/results/
+*.wav
+*.pcm
+*.onnx
+*.tzf*
+__pycache__/
+.env
