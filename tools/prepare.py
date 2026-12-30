@@ -47,10 +47,13 @@ def prepare():
         subprocess.run(["git","-C",target,"apply",PATCH],check=True)
     subprocess.run([*check, PATCH], check=True)
     front = ROOT / "tools/tinyasr_frontend.patch"
-    if subprocess.run([*check,front],capture_output=True).returncode:
-        subprocess.run(["git","-C",target,"apply","--check",front],check=True)
-        subprocess.run(["git","-C",target,"apply",front],check=True)
-    subprocess.run([*check,front],check=True)
+    network=ROOT / "tools/tinyasr_network.patch"
+    if subprocess.run([*check,network],capture_output=True).returncode:
+        if subprocess.run([*check,front],capture_output=True).returncode:
+            subprocess.run(["git","-C",target,"apply","--check",front],check=True)
+            subprocess.run(["git","-C",target,"apply",front],check=True)
+        subprocess.run(["git","-C",target,"apply",network],check=True)
+    subprocess.run([*check,network],check=True)
     models = ROOT / "models"
     models.mkdir(exist_ok=True)
     for name in ("en-ru-uk.tzf", "silero_vad.onnx"):

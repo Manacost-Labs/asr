@@ -32,7 +32,7 @@ jobs:
         if: runner.os != 'Linux'
         run: python -m tools.native_smoke
       - run: python tools/prepare.py
-      - run: cargo test --release
+      - run: cargo test --release -- --nocapture
       - run: cargo build --release
       - run: python tools/smoke.py
       - run: python -m tools.stream_check
