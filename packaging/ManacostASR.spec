@@ -5,7 +5,7 @@ from PyInstaller.utils.hooks import copy_metadata
 root = Path(SPECPATH).parent
 voice = 'voice.exe' if sys.platform == 'win32' else 'voice'
 data = [(str(root / 'models' / f), 'models') for f in ('en-ru-uk.tzf', 'silero_vad.onnx')]
-data += [(str(root / 'data' / f), 'data') for f in ('bg_full.json', 'bg_core_64.json')]
+data += [(str(root / 'data' / f), 'data') for f in ('bg_full.json', 'bg_core_64.json', 'cards.json.gz')]
 data += [(str(p), 'licenses') for p in (root / 'packaging').glob('*.txt')]
 data += copy_metadata('miniaudio') + copy_metadata('cffi')
 a = Analysis([str(root / 'desktop.py')], pathex=[str(root)],

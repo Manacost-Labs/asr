@@ -1,0 +1,310 @@
+--- a/src/context.rs
++++ b/src/context.rs
+@@ -21,8 +21,8 @@
+ 
+ #[derive(Clone, Debug)]
+ struct Node {
+-    edges: Vec<(u32, u16)>, // sorted by token id
+-    fail: u16,
++    edges: Vec<(u32, u32)>, // sorted by token id
++    fail: u32,
+     pending: f32, // uncommitted bonus along current partial prefix (0 at root and at complete-match nodes)
+     output: f32,  // bonus committed when entering this node (non-zero at complete-match nodes)
+ }
+@@ -30,9 +30,10 @@
+ /// Compact Aho-Corasick context graph over BPE token IDs for one language.
+ #[derive(Clone, Debug)]
+ pub struct ContextGraph {
++    pub accepted: usize,
+     nodes: Vec<Node>,
+     /// Fast O(1) root transition table indexed by token id (`0` = no root edge).
+-    root: Vec<u16>,
++    root: Vec<u32>,
+ }
+ 
+ impl ContextGraph {
+@@ -48,12 +49,19 @@
+     }
+ 
+     /// Build a context graph from explicit phrases using `pieces` and `allowed_ids`.
+-    /// Returns `None` if none of the phrases encode into >= 2 valid tokens.
++    /// Returns `None` if none of the phrases encode into 1–24 valid tokens.
+     pub fn from_phrases(pieces: &[String], allowed_ids: &[u32], phrases: &[&str], score: f32) -> Option<Self> {
+         let score = if score > 0.0 && score.is_finite() { score } else { DEFAULT_CONTEXT_SCORE };
+         let bpe = BpeEncoder::new(pieces, allowed_ids);
+-        let mut seqs: Vec<Vec<u32>> = Vec::new();
+-        for &raw in phrases.iter().take(MAX_PHRASES * 2) {
++        // Manacost: an explicit list can include a whole card catalogue.
++        // Bound the trie before insertion (3 case variants x 24 pieces each).
++        if phrases.len() > 32768 { return None; }
++        let mut seqs = alloc::collections::BTreeMap::<Vec<u32>, f32>::new();
++        let mut accepted = 0usize;
++        for &raw in phrases {
++            // A leading tab marks low-priority catalogue hints.
++            let card = raw.starts_with('\t');
++            let mut ok = false;
+             let trimmed = raw.trim();
+             if trimmed.is_empty() {
+                 continue;
+@@ -71,44 +79,54 @@
+             }
+             for v in variants {
+                 if let Some(ids) = bpe.encode_phrase(&v) {
+-                    if ids.len() >= 2 && ids.len() <= 12 && !seqs.contains(&ids) {
+-                        seqs.push(ids);
++                    if !ids.is_empty() && ids.len() <= 24 {
++                        ok = true;
++                        let weight = if card {
++                            (score * 0.26).min(1.7 / ids.len() as f32)
++                        } else { score };
++                        seqs.entry(ids).and_modify(|v| *v = v.max(weight)).or_insert(weight);
+                     }
+                 }
+             }
++            if ok { accepted += 1; }
+         }
+         if seqs.is_empty() {
+             return None;
+         }
+-        Some(Self::from_token_seqs(&seqs, pieces.len(), score))
++        Some(Self::weighted(seqs, pieces.len(), accepted))
+     }
+ 
+     /// Build the Aho-Corasick automaton directly from token ID sequences (also used by unit tests).
++    #[cfg(test)]
+     pub(crate) fn from_token_seqs(seqs: &[Vec<u32>], vocab_size: usize, score: f32) -> Self {
++        Self::weighted(seqs.iter().map(|seq| (seq.clone(),score)), vocab_size,seqs.len())
++    }
++
++    fn weighted(seqs: impl IntoIterator<Item=(Vec<u32>,f32)>, vocab_size: usize, accepted: usize) -> Self {
+         let mut nodes = vec![Node { edges: Vec::new(), fail: 0, pending: 0.0, output: 0.0 }];
+-        let mut is_end = vec![false];
++        let mut bonus = vec![0.0f32];
++        let mut ends = vec![0.0f32];
+ 
+         // 1. Insert all sequences into trie.
+-        for seq in seqs {
++        for (seq, weight) in seqs {
+             if seq.is_empty() {
+                 continue;
+             }
+             let mut cur = 0usize;
+-            for &tok in seq {
++            for tok in seq {
+                 if let Some(&(_, next)) = nodes[cur].edges.iter().find(|&&(t, _)| t == tok) {
+                     cur = next as usize;
+                 } else {
+-                    if nodes.len() >= u16::MAX as usize {
+-                        break;
+-                    }
+-                    let next = nodes.len() as u16;
++                    let next = nodes.len() as u32;
+                     nodes[cur].edges.push((tok, next));
+                     nodes.push(Node { edges: Vec::new(), fail: 0, pending: 0.0, output: 0.0 });
+-                    is_end.push(false);
++                    bonus.push(0.0);
++                    ends.push(0.0);
+                     cur = next as usize;
+                 }
+-            }
+-            is_end[cur] = true;
++                bonus[cur] = bonus[cur].max(weight);
++            }
++            ends[cur] = ends[cur].max(weight);
+         }
+ 
+         for n in &mut nodes {
+@@ -117,29 +135,31 @@
+ 
+         // 2. BFS: compute pending/output scores and Aho-Corasick failure links.
+         let mut q = VecDeque::new();
++        let mut depth = vec![0u32;nodes.len()];
+         let root_edges = nodes[0].edges.clone();
+         for &(_, child) in &root_edges {
+             let c = child as usize;
+-            nodes[c].fail = 0;
+-            if is_end[c] {
+-                nodes[c].output = score;
++            nodes[c].fail = 0; depth[c] = 1;
++            if ends[c] > 0.0 {
++                nodes[c].output = ends[c];
+                 nodes[c].pending = 0.0;
+             } else {
+-                nodes[c].pending = score;
++                nodes[c].pending = bonus[c];
+             }
+             q.push_back(c);
+         }
+ 
+         while let Some(u) = q.pop_front() {
+-            let u_pending = nodes[u].pending;
++            let tail = if ends[u] > 0.0 { 0 } else { depth[u] };
+             let u_edges = nodes[u].edges.clone();
+             for &(tok, child) in &u_edges {
+                 let c = child as usize;
+-                if is_end[c] {
+-                    nodes[c].output = u_pending + score;
++                depth[c] = tail + 1;
++                if ends[c] > 0.0 {
++                    nodes[c].output = depth[c] as f32 * ends[c];
+                     nodes[c].pending = 0.0;
+                 } else {
+-                    nodes[c].pending = u_pending + score;
++                    nodes[c].pending = depth[c] as f32 * bonus[c];
+                 }
+                 let mut f = nodes[u].fail as usize;
+                 while f != 0 && find_edge(&nodes[f].edges, tok).is_none() {
+@@ -152,19 +172,19 @@
+         }
+ 
+         // 3. Build O(1) root transition lookup table.
+-        let mut root = vec![0u16; vocab_size.max(1)];
++        let mut root = vec![0u32; vocab_size.max(1)];
+         for &(tok, child) in &nodes[0].edges {
+             if (tok as usize) < root.len() {
+                 root[tok as usize] = child;
+             }
+         }
+ 
+-        ContextGraph { nodes, root }
++        ContextGraph { nodes, root, accepted }
+     }
+ 
+     /// Advance from `state` on emitted non-blank `token_id`, returning `(next_state, logp_delta)`.
+     #[inline]
+-    pub fn step(&self, state: u16, token_id: u32) -> (u16, f32) {
++    pub fn step(&self, state: u32, token_id: u32) -> (u32, f32) {
+         if state == 0 {
+             let next = self.root.get(token_id as usize).copied().unwrap_or(0);
+             if next == 0 {
+@@ -203,19 +223,19 @@
+ 
+     /// Score delta only (used in inner beam loop before creating a surviving hypothesis).
+     #[inline]
+-    pub fn delta(&self, state: u16, token_id: u32) -> f32 {
++    pub fn delta(&self, state: u32, token_id: u32) -> f32 {
+         self.step(state, token_id).1
+     }
+ 
+     /// Score adjustment at end of utterance: refunds any uncommitted partial prefix bonus.
+     #[inline]
+-    pub fn finalize(&self, state: u16) -> f32 {
++    pub fn finalize(&self, state: u32) -> f32 {
+         -self.nodes.get(state as usize).map_or(0.0, |n| n.pending)
+     }
+ }
+ 
+ #[inline]
+-fn find_edge(edges: &[(u32, u16)], tok: u32) -> Option<u16> {
++fn find_edge(edges: &[(u32, u32)], tok: u32) -> Option<u32> {
+     if edges.len() <= 8 {
+         edges.iter().find(|&&(t, _)| t == tok).map(|&(_, n)| n)
+     } else {
+@@ -227,7 +247,7 @@
+ /// training frequency) restricted to one language's allowed token IDs.
+ struct BpeEncoder<'a> {
+     pieces: &'a [String],
+-    allowed: Vec<u32>,
++    by_byte: Vec<Vec<u32>>,
+     vocab_size: usize,
+ }
+ 
+@@ -244,7 +264,9 @@
+             .collect();
+         allowed.sort_unstable();
+         allowed.dedup();
+-        BpeEncoder { pieces, allowed, vocab_size: pieces.len().max(1) }
++        let mut by_byte = vec![Vec::new(); 256];
++        for id in allowed { by_byte[pieces[id as usize].as_bytes()[0] as usize].push(id); }
++        BpeEncoder { pieces, by_byte, vocab_size: pieces.len().max(1) }
+     }
+ 
+     /// Encode a single word (prepends SentencePiece `▁`) using DP to find the minimum-piece,
+@@ -268,7 +290,7 @@
+             let Some(rem) = s.get(pos..) else {
+                 continue;
+             };
+-            for &id in &self.allowed {
++            for &id in &self.by_byte[rem.as_bytes()[0] as usize] {
+                 let Some(p) = self.pieces.get(id as usize) else {
+                     continue;
+                 };
+@@ -574,9 +596,9 @@
+         }
+         if let Some(cg) = ContextGraph::from_phrases(&pieces, &allowed, &["добрый"], 1.5) {
+             // Out-of-bounds state and token IDs must never panic.
+-            let _ = cg.step(u16::MAX, u32::MAX);
+-            let _ = cg.delta(u16::MAX, u32::MAX);
+-            let _ = cg.finalize(u16::MAX);
++            let _ = cg.step(u32::MAX, u32::MAX);
++            let _ = cg.delta(u32::MAX, u32::MAX);
++            let _ = cg.finalize(u32::MAX);
+         }
+     }
+ 
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1310,7 +1310,7 @@
+     logp: f32,
+     toks: Vec<Token>,
+     pending: bool, // TDT beam: the last token is not yet in `dec` (advanced only if the hypothesis survives pruning)
+-    ctx: u16,      // Aho-Corasick context biasing state (0 when unused)
++    ctx: u32,      // Aho-Corasick context biasing state (0 when unused)
+ }
+ 
+ struct DecConv2 {
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -87,7 +87,7 @@
+     prev_ends: Vec<(f64, String)>, // and the one before it
+     last_frozen: Vec<(f64, String)>, // last few frozen words (end s, norm) to dedup late stream tail after freeze
+     committed: Vec<Vec<Word>>, // kept only when tinypar is set, to format with full context at finish()
+-    ctx_graph: Option<crate::context::ContextGraph>, // context biasing for full-context re-decodes
++    ctx_graph: Option<crate::PreparedContext>, // context biasing for full-context re-decodes
+ }
+ 
+ impl<'m> Session<'m> {
+@@ -150,7 +150,7 @@
+             self.ctx_graph = None;
+             return;
+         }
+-        self.ctx_graph = self.m.asr.build_context(self.lang, sources, score);
++        self.ctx_graph = self.m.asr.build_context(self.lang, sources, score).map(alloc::sync::Arc::new);
+     }
+ 
+     /// Bias full-context re-decodes toward explicit hotword phrases. Pass empty `phrases` to clear.
+@@ -159,8 +159,13 @@
+             self.ctx_graph = None;
+             return;
+         }
+-        self.ctx_graph = self.m.asr.build_context_phrases(self.lang, phrases, score);
+-    }
++        self.ctx_graph = self.m.asr.build_context_phrases(self.lang, phrases, score).map(alloc::sync::Arc::new);
++    }
++
++    /// Reuse an immutable graph only with the same model and language.
++    pub fn prepared_context(&self) -> Option<crate::PreparedContext> { self.ctx_graph.clone() }
++
++    pub fn reuse_context(&mut self, graph: Option<crate::PreparedContext>) { self.ctx_graph = graph; }
+ 
+     /// The session's language: the model's own code for the one given.
+     pub fn lang(&self) -> &str {
+@@ -363,7 +368,7 @@
+         // the search on this thread: other threads sleep through its small steps (fewer cycles, a few ms later);
+         // in low_cpu mode, mid-sentence live refreshes use greedy (beam 1), while sentence-end / finish use opt.beam
+         let beam = if self.opt.low_cpu && !final_pass { 1 } else { self.opt.beam };
+-        let tk = self.m.asr.full(&x, self.lang, beam, true, self.ctx_graph.as_ref());
++        let tk = self.m.asr.full(&x, self.lang, beam, true, self.ctx_graph.as_deref());
+         let secs = match (t0, self.now()) {
+             (Some(a), Some(b)) => b - a,
+             _ => x.len() as f64 / SR as f64 * self.opt.decode_rtf as f64,
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -70,6 +70,7 @@
+ pub use context::DEFAULT_CONTEXT_SCORE;
+ pub use file::Transcription;
+ pub use session::Session;
++pub type PreparedContext = alloc::sync::Arc<context::ContextGraph>;
+ pub use vad::{Vad, VadState};
+ 
+ /// Sample rate of all audio in and out (mono f32 in [-1, 1]).

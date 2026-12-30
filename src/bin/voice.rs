@@ -22,13 +22,17 @@ fn run() -> Result<(), String> {
         if input.read(&mut header[..1]).map_err(|e| e.to_string())? == 0 { break; }
         input.read_exact(&mut header[1..]).map_err(|e| e.to_string())?;
         let n = u32::from_le_bytes(header[1..].try_into().unwrap()) as usize;
-        if n > 131_072 { return Err("Oversized input frame".into()); }
+        if n > (if header[0] == b'S' { 2_097_152 } else { 131_072 }) { return Err("Oversized input frame".into()); }
         let mut data = vec![0; n];
         input.read_exact(&mut data).map_err(|e| e.to_string())?;
         match header[0] {
             b'S' if active.is_none() => {
                 let hints = std::str::from_utf8(&data).map_err(|e| e.to_string())?;
                 active = Some(engine.begin(hints, 0.5)?);
+            }
+            b'?' if n == 0 => {
+                let count = active.as_ref().ok_or("No session")?.accepted();
+                send(b'C', &(count as u32).to_le_bytes())?;
             }
             b'A' => active.as_mut().ok_or("No active session")?.push(&data)?,
             b'F' if n == 0 => {

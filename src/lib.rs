@@ -20,20 +20,32 @@ pub fn append(out: &mut String, words: impl IntoIterator<Item = Word>) {
     }
 }
 
-pub struct Engine(pub Models);
+struct Cached {
+    input: String,
+    score: f32,
+    graph: Option<tinyasr::PreparedContext>,
+}
+
+pub struct Engine(Models, std::cell::RefCell<Option<Cached>>);
 
 impl Engine {
     pub fn load(asr: impl AsRef<Path>, vad: impl AsRef<Path>) -> Result<Self, String> {
-        Models::load_file(asr, vad).map(Self).map_err(str::to_owned)
+        Models::load_file(asr, vad).map(|m| Self(m, std::cell::RefCell::new(None))).map_err(str::to_owned)
     }
 
     pub fn begin(&self, hints: &str, score: f32) -> Result<Dictation<'_>, String> {
-        let phrases: Vec<_> = hints.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
-        if phrases.len() > 512 || !score.is_finite() || score <= 0.0 {
-            return Err("Expected at most 512 hints and a positive score".into());
+        if hints.lines().count() > 32768 || !score.is_finite() || score <= 0.0 {
+            return Err("Expected at most 32768 hints and a positive score".into());
         }
         let mut session = Session::new(&self.0, "ru", Options::default())?;
-        session.set_context_phrases(&phrases, score);
+        let mut cache = self.1.borrow_mut();
+        if let Some(entry) = cache.as_ref().filter(|x| x.input == hints && x.score == score) {
+            session.reuse_context(entry.graph.clone());
+        } else {
+            let phrases: Vec<_> = hints.lines().filter(|s| !s.trim().is_empty()).collect();
+            session.set_context_phrases(&phrases, score);
+            *cache = Some(Cached { input: hints.to_owned(), score, graph: session.prepared_context() });
+        }
         Ok(Dictation { session, text: String::new(), bytes: 0 })
     }
 }
@@ -56,6 +68,10 @@ impl Dictation<'_> {
                 _ => {}
             }
         }
+    }
+
+    pub fn accepted(&self) -> usize {
+        self.session.prepared_context().map_or(0, |g| g.accepted)
     }
 
     pub fn push(&mut self, frame: &[u8]) -> Result<(), String> {

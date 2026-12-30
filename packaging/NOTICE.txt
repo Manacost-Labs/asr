@@ -3,8 +3,9 @@ https://github.com/Manacost-Labs/asr
 
 TinyASR (dkaraush, Telegram), including en-ru-uk.tzf
 https://github.com/dkaraush/tinyasr
-Apache License 2.0. Modified src/context.rs to accept up to 512 explicit phrases.
-See TINYASR-LICENSE.txt and tools/tinyasr_bg512.patch in the source repository.
+Apache License 2.0. Modified the context graph, tokenization and decoder to support the complete card list.
+See TINYASR-LICENSE.txt and tools/tinyasr_catalog.patch in the source repository.
 Silero VAD (Silero Team) - https://github.com/snakers4/silero-vad
 See SILERO-LICENSE.txt.
 The preview does not require network access, save microphone recordings or upload transcripts.
+Card names from Manacost-Labs/hearthstone-i18n (4cb113e), HearthstoneJSON build 260747. Hearthstone belongs to Blizzard Entertainment.

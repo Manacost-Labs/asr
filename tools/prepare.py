@@ -7,7 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REV = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84"
-PATCH = ROOT / "tools/tinyasr_bg512.patch"
+PATCH = ROOT / "tools/tinyasr_catalog.patch"
 
 
 def prepare():
@@ -32,7 +32,20 @@ def prepare():
     rev = subprocess.check_output(["git", "-C", target, "rev-parse", "HEAD"], text=True).strip()
     if rev != REV:
         raise SystemExit("Unexpected TinyASR revision. Use a fresh project directory.")
-    subprocess.run(["git", "-C", target, "apply", "--reverse", "--check", PATCH], check=True)
+    check = ["git", "-C", target, "apply", "--reverse", "--check"]
+    if subprocess.run([*check, PATCH], capture_output=True).returncode:
+        # Upgrade the previous 512-phrase patch only on an otherwise pristine checkout.
+        old = ROOT / "tools/tinyasr_bg512.patch"
+        expected = subprocess.check_output(["git","-C",target,"show","HEAD:src/context.rs"])
+        older = expected.replace(b"take(MAX_PHRASES * 2)", b"take(512)")
+        if (target/"src/context.rs").read_bytes() != older:
+            raise SystemExit("Local TinyASR checkout differs. Please use a fresh vendor directory.")
+        for path in ("session.rs","model.rs","lib.rs"):
+            if (target/"src"/path).read_bytes() != subprocess.check_output(["git","-C",target,"show","HEAD:src/"+path]):
+                raise SystemExit("Local edits to TinyASR detected.")
+        subprocess.run(["git","-C",target,"apply","--reverse",old],check=True)
+        subprocess.run(["git","-C",target,"apply",PATCH],check=True)
+    subprocess.run([*check, PATCH], check=True)
     models = ROOT / "models"
     models.mkdir(exist_ok=True)
     for name in ("en-ru-uk.tzf", "silero_vad.onnx"):
