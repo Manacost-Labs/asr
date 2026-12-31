@@ -1,7 +1,5 @@
-"""Small visual primitives shared by the recorder, library and floating meter."""
+"""Design tokens and small visual primitives shared by every screen."""
 
-import math
-from collections import deque
 from functools import lru_cache
 
 from PySide6.QtCore import (
@@ -26,58 +24,96 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QVBoxLayout,
-    QWidget,
 )
 
 # Icons use semantic colours, resolved when a theme is applied.
 ACCENT = "accent"
 DIM = "dim"
 TEXT = "text"
+WHITE = "onfill"
 DARK = False
+# One set of names for both themes. Text pairs keep at least 4.5:1 on bg, surface and sunken.
 PALETTES = [
     dict(
-        bg="#f4f5fb",
+        bg="#f5f5f8",
         surface="#ffffff",
-        rail="#ffffff",
-        stroke="#e1e4f0",
-        line="#ebecf2",
-        text="#1d203b",
-        dim="#565d79",
-        soft="#686f8b",
-        accent="#603ee0",
-        tint="#eeeaff",
-        hover="#f2f3f9",
-        field="#fafafd",
-        off="#c3c6d3",
-        ok="#117d60",
-        okbg="#e2f8ee",
-        red="#bd304e",
-        redbg="#ffeaef",
-        warn="#a35212",
-        shadow="#dee0ef",
+        rail="#fbfbfd",
+        sunken="#f4f4f8",
+        stroke="#dfdfe8",
+        line="#ebebf1",
+        text="#1c1b26",
+        dim="#54536a",
+        soft="#6b6a80",
+        faint="#a2a1b3",
+        off="#8d8ca1",
+        hover="#f0f0f5",
+        press="#e6e6ee",
+        accent="#5a3ed2",
+        tint="#efecfc",
+        tinthover="#e5e0fa",
+        tintpress="#d9d2f7",
+        fill="#5f43da",
+        fillhover="#5136c8",
+        fillpress="#442bb0",
+        onfill="#ffffff",
+        ring="#c5b9ff",
+        ok="#11704d",
+        okbg="#e2f5eb",
+        red="#b92544",
+        redbg="#fdeef1",
+        danger="#cc2f50",
+        dangerhover="#b62443",
+        dangerpress="#9d1b38",
+        warn="#8f4e0a",
+        warnbg="#fcf0df",
     ),
     dict(
-        bg="#10121e",
-        surface="#1a1d30",
-        rail="#151727",
-        stroke="#303550",
-        line="#303247",
-        text="#f4f3fc",
-        dim="#b8bcd1",
-        soft="#a1a6c1",
-        accent="#b7a4ff",
-        tint="#332c59",
-        hover="#282a3e",
-        field="#141623",
-        off="#5b607e",
-        ok="#7ce7ba",
-        okbg="#15372f",
-        red="#ff9aac",
-        redbg="#482534",
-        warn="#ffc488",
-        shadow="#10121e",
+        bg="#131219",
+        surface="#1c1b24",
+        rail="#17161e",
+        sunken="#16151d",
+        stroke="#34323f",
+        line="#292833",
+        text="#eeedf4",
+        dim="#b5b3c4",
+        soft="#9a98ab",
+        faint="#666478",
+        off="#747287",
+        hover="#272631",
+        press="#312f3d",
+        accent="#ac9aff",
+        tint="#2b2649",
+        tinthover="#352f59",
+        tintpress="#40386b",
+        fill="#6b50e6",
+        fillhover="#7459ea",
+        fillpress="#5a40cf",
+        onfill="#ffffff",
+        ring="#d5ccff",
+        ok="#72dcb0",
+        okbg="#17342a",
+        red="#ff93a5",
+        redbg="#33191f",
+        danger="#c93252",
+        dangerhover="#d63a5a",
+        dangerpress="#b02845",
+        warn="#f3ba75",
+        warnbg="#382a16",
     ),
 ]
+# Type scale, corner radii and motion. Widgets take sizes from here instead of literals.
+METRICS = {
+    "fs-xs": "12px",
+    "fs-s": "13px",
+    "fs-m": "14px",
+    "fs-l": "16px",
+    "fs-xl": "20px",
+    "fs-title": "24px",
+    "radius-s": "6px",
+    "radius-m": "8px",
+    "radius-l": "12px",
+}
+MOTION = 130
 
 
 def tone(key):
@@ -122,6 +158,7 @@ PATHS["learn"] = "M5 4h14v16H5zM8 9h8M8 13h3M14 15l2 2 4-5"
 PATHS["file"] = "M5 3h9l5 5v13H5zM14 3v6h5M8 14v2m4-4v6m4-4v2"
 PATHS["compare"] = "M3 5h7v14H3zM14 5h7v14h-7z"
 PATHS["cpu"] = "M5 5h14v14H5zM9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"
+PATHS["alert"] = "M12 3L2.5 20h19zM12 10v4M12 17v.2"
 PATHS["play"] = "M6 4l13 8L6 20z"
 PATHS.update(
     {
@@ -142,26 +179,26 @@ PATHS.update(
 
 
 def icon(kind, color=DIM, size=20):
-    return svg_icon(kind, tone(color), size)
+    return svg_icon(kind, tone(color), tone("faint"), size)
 
 
-@lru_cache(maxsize=180)
-def svg_icon(kind, color, size):
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
-        f'<path d="{PATHS[kind]}" stroke="{color}" stroke-width="1.8" fill="none" '
-        'stroke-linecap="round" stroke-linejoin="round"/></svg>'
-    )
-    px = QPixmap(size * 2, size * 2)
-    px.fill(Qt.transparent)
-    p = QPainter(px)
-    QSvgRenderer(svg.encode()).render(p)
-    p.end()
-    px.setDevicePixelRatio(2)
-    result = QIcon(px)
-    # Native grey-out can produce white-on-white icons with a custom palette.
-    if color == "#ffffff":
-        result.addPixmap(svg_icon(kind, tone("soft"), size).pixmap(size, size), QIcon.Disabled)
+@lru_cache(maxsize=240)
+def svg_icon(kind, color, disabled, size):
+    # Native grey-out ignores a custom palette, so the disabled state is drawn too.
+    result = QIcon()
+    for mode, ink in ((QIcon.Normal, color), (QIcon.Disabled, disabled)):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            f'<path d="{PATHS[kind]}" stroke="{ink}" stroke-width="1.7" fill="none" '
+            'stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        )
+        px = QPixmap(size * 2, size * 2)
+        px.fill(Qt.transparent)
+        p = QPainter(px)
+        QSvgRenderer(svg.encode()).render(p)
+        p.end()
+        px.setDevicePixelRatio(2)
+        result.addPixmap(px, mode)
     return result
 
 
@@ -172,8 +209,8 @@ def mark(size):
     p.setRenderHint(QPainter.Antialiasing)
     p.scale(size / 48, size / 48)
     grad = QLinearGradient(0, 0, 44, 48)
-    grad.setColorAt(0, QColor("#977aff"))
-    grad.setColorAt(1, QColor("#5836dd"))
+    grad.setColorAt(0, QColor("#8468f5"))
+    grad.setColorAt(1, QColor("#5136c8"))
     p.setBrush(grad)
     p.setPen(Qt.NoPen)
     p.drawRoundedRect(QRectF(1, 1, 46, 46), 14, 14)
@@ -205,63 +242,172 @@ def label(text="", name="body"):
     return w
 
 
+def change_style(widget, name):
+    if widget.objectName() != name:
+        widget.setObjectName(name)
+        repolish(widget)
+
+
+def repolish(widget):
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
+
+
+KEYBOARD = (Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason)
+
+
+class Button(QPushButton):
+    """The focus ring follows the keyboard. A mouse click leaves no outline behind."""
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        if event.reason() in KEYBOARD:
+            self.setProperty("ring", True)
+            repolish(self)
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        if self.property("ring"):
+            self.setProperty("ring", False)
+            repolish(self)
+
+
+def fit(dialog, width, height):
+    """Open at a comfortable size, but never larger than the screen."""
+    room = (dialog.screen() or QApplication.primaryScreen()).availableGeometry()
+    dialog.resize(min(width, room.width() - 24), min(height, room.height() - 48))
+
+
 def button(text, fn, glyph=None, name="action", color=TEXT):
-    b = QPushButton(text)
+    b = Button(text)
     b.setObjectName(name)
     b.setCursor(Qt.PointingHandCursor)
     if glyph:
-        b.glyph = glyph
-        b.glyph_color = "#ffffff" if name in ("primary", "go") else color
-        b.setIcon(icon(glyph, b.glyph_color))
         b.setIconSize(QSize(18, 18))
+        set_glyph(b, glyph, WHITE if name in ("primary", "stop") else color)
     if fn is not None:
         b.clicked.connect(fn)
     return b
 
 
+def set_glyph(b, glyph, color):
+    """Remember the semantic colour so a theme change can redraw the icon."""
+    b.glyph, b.glyph_color = glyph, color
+    b.setIcon(icon(glyph, color))
+
+
+def blend(a, b, t):
+    a, b = QColor(a), QColor(b)
+    return QColor.fromRgbF(*(x + (y - x) * t for x, y in zip(a.getRgbF()[:3], b.getRgbF()[:3])))
+
+
 class Switch(QCheckBox):
     def __init__(self, value=False):
         super().__init__()
-        self.setFixedSize(36, 22)
+        self.setFixedSize(40, 26)
         self.setChecked(value)
         self.setCursor(Qt.PointingHandCursor)
-
+        self.setAttribute(Qt.WA_Hover)
+        self.ring = False
         self.slide = QVariantAnimation(self)
-        self.slide.setDuration(125)
+        self.slide.setDuration(MOTION)
         self.slide.setEasingCurve(QEasingCurve.OutCubic)
         self.slide.valueChanged.connect(lambda _: self.update())
         self.toggled.connect(self.move_handle)
 
-    def handle_x(self):
+    def position(self):
         if self.slide.state() == self.slide.State.Running:
             return self.slide.currentValue()
-        return 18 if self.isChecked() else 4
+        return float(self.isChecked())
 
     def move_handle(self, on):
-        start = self.handle_x() if self.slide.state() == self.slide.State.Running else (4 if on else 18)
+        start = self.position() if self.slide.state() == self.slide.State.Running else float(not on)
         self.slide.stop()
         if self.isVisible():
             self.slide.setStartValue(start)
-            self.slide.setEndValue(18 if on else 4)
+            self.slide.setEndValue(float(on))
             self.slide.start()
 
     def hitButton(self, pos):
         return self.rect().contains(pos)
 
+    def focusInEvent(self, event):
+        self.ring = event.reason() in KEYBOARD
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.ring = False
+        super().focusOutEvent(event)
+
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        if self.ring:
+            p.setPen(QPen(QColor(tone(ACCENT)), 2))
+            p.drawRoundedRect(QRectF(1, 1, 38, 24), 12, 12)
         if not self.isEnabled():
-            p.setOpacity(0.63)
-        p.setPen(QColor(tone(TEXT)) if self.hasFocus() else Qt.NoPen)
-        p.setBrush(
-            QColor(("#7453f4" if self.isEnabled() else "#9d8bd9") if self.isChecked() else tone("off"))
-        )
-        p.drawRoundedRect(1, 1, 34, 20, 10, 10)
+            p.setOpacity(0.45)
+        t = self.position()
+        hover = self.underMouse() and self.isEnabled()
+        track = blend(tone("off"), tone("fillhover" if hover else "fill"), t)
         p.setPen(Qt.NoPen)
+        p.setBrush(track)
+        p.drawRoundedRect(QRectF(3, 3, 34, 20), 10, 10)
         p.setBrush(QColor("#ffffff"))
-        p.drawEllipse(self.handle_x(), 4, 14, 14)
+        grow = 1 if hover else 0
+        p.drawEllipse(QRectF(6 + 14 * t, 6, 14, 14).adjusted(-grow, -grow, grow, grow))
         p.end()
+
+
+class Line(QLabel):
+    """One line of text that shortens to fit instead of being cut off."""
+
+    def __init__(self, text="", name="dim"):
+        super().__init__(text)
+        self.setTextFormat(Qt.PlainText)
+        self.setObjectName(name)
+
+    def minimumSizeHint(self):
+        return QSize(24, super().minimumSizeHint().height())
+
+    def paintEvent(self, event):
+        shown = self.fontMetrics().elidedText(self.text(), Qt.ElideRight, self.width())
+        p = QPainter(self)
+        p.setPen(self.palette().color(self.foregroundRole()))
+        p.drawText(self.rect(), self.alignment() | Qt.AlignVCenter, shown)
+        p.end()
+
+
+class Note(QLabel):
+    """Status line. Problems are marked by colour and icon until the next message."""
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.setObjectName("dim")
+        self.setTextFormat(Qt.PlainText)
+        self.setWordWrap(True)
+        self.badge = label()
+        self.problem = False
+        self.refresh()
+
+    def refresh(self):
+        self.badge.setPixmap(
+            icon("alert" if self.problem else "local", "warn" if self.problem else DIM).pixmap(17, 17)
+        )
+
+    def mark(self, problem):
+        if self.problem != problem:
+            self.problem = problem
+            change_style(self, "warning" if problem else "dim")
+            self.refresh()
+
+    def setText(self, text):
+        self.mark(False)
+        super().setText(text)
+
+    def alert(self, text):
+        super().setText(text)
+        self.mark(True)
 
 
 class SearchBox(QLineEdit):
@@ -276,39 +422,38 @@ class Combo(QComboBox):
 
     def symbol(self, name):
         self.glyph = name
-        if name != "spark":
-            self.setFixedHeight(50)
+        self.setFixedHeight(32 if name == "spark" else 48)
         self.setObjectName("choice")
         self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.setMinimumContentsLength(2)
+
+    def wheelEvent(self, event):
+        """Scroll the page. The wheel must not change a setting that happens to be under the pointer."""
+        event.ignore()
 
     def paintEvent(self, event):
         if not self.glyph:
             super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        on = self.isEnabled()
+        ink = TEXT if on else "faint"
         if self.glyph:
-            if self.glyph == "spark":
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(tone("tint" if self.currentIndex() != 2 else "line")))
-                p.drawRoundedRect(self.rect(), 10, 10)
-            if self.isEnabled() and (self.underMouse() or self.hasFocus()):
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(tone("hover")))
-                p.drawRoundedRect(self.rect(), 9, 9)
-            icon(self.glyph, ACCENT if self.isEnabled() else DIM).paint(
-                p, 8, (self.height() - 18) // 2, 18, 18
+            tonal = self.glyph == "spark" and self.currentIndex() != 2
+            hover = on and (self.underMouse() or self.hasFocus())
+            if tonal and on:
+                ink = ACCENT
+            area = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            p.setPen(QPen(QColor(tone(ACCENT)), 2) if on and self.hasFocus() else Qt.NoPen)
+            if tonal:
+                p.setBrush(QColor(tone(("tinthover" if hover else "tint") if on else "sunken")))
+            else:
+                p.setBrush(QColor(tone("hover")) if hover else Qt.NoBrush)
+            p.drawRoundedRect(area, 8, 8)
+            icon(self.glyph, (ACCENT if tonal else DIM) if on else "faint").paint(
+                p, 9, (self.height() - 18) // 2, 18, 18
             )
-            p.setPen(
-                QColor(
-                    tone(
-                        (ACCENT if self.glyph == "spark" and self.currentIndex() != 2 else TEXT)
-                        if self.isEnabled()
-                        else DIM
-                    )
-                )
-            )
-            available = self.width() - 59
+            available = self.width() - 60
             text = self.currentText()
             if self.fontMetrics().horizontalAdvance(text) > available:
                 text = {"Системный микрофон": "По умолчанию", "Весь Hearthstone": "Hearthstone"}.get(
@@ -321,67 +466,15 @@ class Combo(QComboBox):
                 font = self.font()
                 font.setPixelSize(12)
                 p.setFont(font)
-                p.setPen(QColor(tone(DIM)))
-                p.drawText(34, 5, available, 17, Qt.AlignLeft | Qt.AlignVCenter, self.accessibleName())
+                p.setPen(QColor(tone("soft" if on else "faint")))
+                p.drawText(35, 5, available, 17, Qt.AlignLeft | Qt.AlignVCenter, self.accessibleName())
                 p.restore()
-                top = 15
-            p.drawText(34, top, available, self.height() - top, Qt.AlignLeft | Qt.AlignVCenter, shown)
-        p.setPen(QPen(QColor(tone(DIM)), 1.6))
-        x, y = self.width() - 18, self.height() // 2
-        p.drawLine(x - 4, y - 2, x, y + 2)
-        p.drawLine(x, y + 2, x + 4, y - 2)
-        p.end()
-
-
-class Wave(QWidget):
-    def __init__(self, small=False):
-        super().__init__()
-        self.small = small
-        self.levels = deque(maxlen=150)
-        self.live = False
-        self.setMinimumHeight(28 if small else 70)
-
-    def tick(self, active, level):
-        if not active and not self.live:
-            return
-        self.live = active
-        if active:
-            self.levels.append(min(1, level**0.6 * 1.6))
-        else:
-            self.levels.clear()
-        self.update()
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        w, h = self.width(), self.height()
-        grad = QLinearGradient(0, 0, w, 0)
-        for t, c in ((0, "#7951ec"), (0.5, "#ad70f7"), (1, "#5c82ee")):
-            grad.setColorAt(t, QColor(c))
-        width = 2.5 if self.small else 3.8
-        pen = QPen(grad, width, Qt.SolidLine, Qt.RoundCap)
-        p.setPen(pen)
-        n = max(2, int(w / (5 if self.small else 7)))
-        for i in range(n):
-            x = i / (n - 1)
-            if self.live:
-                amp = self.levels[-(n - i)] if n - i <= len(self.levels) else 0
-            else:
-                amp = sum(
-                    a * math.exp(-(((x - b) / c) ** 2))
-                    for a, b, c in (
-                        (0.34, 0.16, 0.054),
-                        (0.86, 0.30, 0.066),
-                        (0.4, 0.42, 0.04),
-                        (0.5, 0.56, 0.05),
-                        (0.94, 0.69, 0.07),
-                        (0.3, 0.84, 0.04),
-                    )
-                )
-                amp *= 0.62 + 0.24 * math.sin(48 * x) + 0.14 * math.cos(164 * x)
-            xx = 3 + (w - 6) * x
-            y = max(0.15, amp * (h / 2 - 3))
-            p.drawLine(QPointF(xx, h / 2 - y), QPointF(xx, h / 2 + y))
+                top = 17
+            p.setPen(QColor(tone(ink)))
+            p.drawText(35, top, available, self.height() - top - (4 if top else 0), Qt.AlignVCenter, shown)
+        p.setPen(QPen(QColor(tone(DIM if on else "faint")), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        x, y = self.width() - 17, self.height() / 2
+        p.drawPolyline([QPointF(x - 4, y - 2), QPointF(x, y + 2), QPointF(x + 4, y - 2)])
         p.end()
 
 
@@ -411,116 +504,152 @@ class Table(QAbstractTableModel):
             return self.columns[section]
 
 
-STYLE = """
-QWidget { color:@text; font-size:14px; }
-QMainWindow, QWidget#bodyRoot, QStackedWidget, QDialog#review, QScrollArea {background:@bg;}
-QFrame#rail {background:@rail; border-right:1px solid @stroke;}
-QFrame#panel, QFrame#record {background:@surface;border:1px solid @stroke;border-radius:18px;}
-QFrame#suggestion {background:@field;border:1px solid @line;border-radius:11px;}
-QLabel#fraction, QLabel#category {color:@dim;font-size:12px;font-weight:600;}
-QLabel#category {background:@tint;color:@accent;border-radius:6px;padding:4px 8px;}
-QLabel#personalTag {background:@okbg;color:@ok;border-radius:6px;padding:4px 8px;font-size:12px;font-weight:600;}
-QLabel#oldPhrase {color:@dim;font-size:14px;}
-QLabel#newPhrase {color:@accent;font-size:14px;font-weight:600;}
-QPushButton#step, QPushButton#decide {background:transparent;border:0;border-radius:7px;padding:2px;}
-QPushButton#decide {color:@accent;background:@tint;padding:7px 12px;font-size:13px;font-weight:600;}
-QPushButton#step:hover, QPushButton#step:focus {background:@tint;}
-QPushButton#decide:hover, QPushButton#decide:focus {background:@accent;color:@surface;}
-QFrame#record {background:@tint;}
-QFrame#bubble {background:@surface;border:1px solid @stroke;border-radius:19px;}
-QFrame#divider {background:@line; min-height:1px;max-height:1px;}
-QFrame#vertical {background:@stroke; min-width:1px; max-width:1px;min-height:22px;max-height:22px;}
-QLabel {background:transparent;}
-QLabel#title {font-size:28px;font-weight:700;letter-spacing:-.7px;}
-QLabel#logo {font-size:20px;font-weight:700;letter-spacing:-.5px;}
-QLabel#sub {font-size:16px;font-weight:600;}
-QLabel#clock {font-size:19px;font-weight:600;letter-spacing:1px;}
-QLabel#dim { color:@dim;font-size:13px;}
-QLabel#muted { color:@soft;font-size:12px;}
-QLabel#caption {color:@soft;font-size:10px;font-weight:600;letter-spacing:1px;}
-QLabel#mint {color:@accent;font-size:13px;font-weight:600;}
-QLabel#pill, QLabel#live {color:@ok;background:@okbg;border-radius:12px;padding:5px 11px;font-size:12px;font-weight:600;}
+# name: vertical and horizontal padding, background, text, border, hover, pressed
+BUTTONS = {
+    "": (8, 13, "@surface", "@text", "@stroke", "@hover", "@press"),
+    "#primary": (8, 14, "@fill", "@onfill", "@fill", "@fillhover", "@fillpress"),
+    "#stop": (8, 14, "@danger", "@onfill", "@danger", "@dangerhover", "@dangerpress"),
+    "#decide": (6, 12, "@tint", "@accent", "@tint", "@tinthover", "@tintpress"),
+    "#flat": (6, 9, "transparent", "@dim", "transparent", "@hover", "@press"),
+    "#step": (2, 2, "transparent", "@dim", "transparent", "@hover", "@press"),
+    "#nav": (8, 11, "transparent", "@dim", "transparent", "@hover", "@press"),
+    "#navSlim": (8, 0, "transparent", "@dim", "transparent", "@hover", "@press"),
+    "#hardware": (8, 10, "transparent", "@dim", "@stroke", "@hover", "@press"),
+    "#glass": (3, 12, "@surface", "@text", "@stroke", "@hover", "@press"),
+    "#keycap": (2, 8, "@surface", "@dim", "@stroke", "@hover", "@press"),
+    "#switchText": (4, 2, "transparent", "@text", "transparent", "transparent", "transparent"),
+}
+
+
+def button_rules():
+    """Every button shares one set of states: hover, pressed, keyboard focus and disabled."""
+    rules = []
+    for name, (y, x, bg, ink, border, hover, press) in BUTTONS.items():
+        me = "QPushButton" + name
+        solid = name in ("#primary", "#stop")
+        quiet = bg == "transparent"
+        edge = f"border-color:{hover};" if solid or name == "#decide" else ""
+        rules += [
+            f"{me} {{background:{bg};color:{ink};border:1px solid {border};padding:{y}px {x}px;}}",
+            f"{me}:hover {{background:{hover};{edge}}}",
+            f"{me}:pressed {{background:{press};}}",
+            f'{me}[ring="true"] {{border:2px solid {"@ring" if solid else "@accent"};'
+            f"padding:{max(0, y - 1)}px {max(0, x - 1)}px;}}",
+            f"{me}:disabled {{background:{'transparent' if quiet else '@sunken'};color:@faint;"
+            f"border-color:{'transparent' if quiet and border == 'transparent' else '@line'};}}",
+        ]
+    return "\n".join(rules)
+
+
+STYLE = (
+    """
+QWidget {color:@text;font-size:@fs-m;}
+QMainWindow,QDialog,QWidget#bodyRoot,QStackedWidget,QScrollArea {background:@bg;}
+QStackedWidget#transcript,QLabel {background:transparent;}
+QFrame#rail {background:@rail;border:0;border-right:1px solid @stroke;}
+QFrame#panel,QFrame#deck {background:@surface;border:1px solid @stroke;border-radius:@radius-l;}
+QFrame#dropTarget {background:@tint;border:2px dashed @accent;border-radius:@radius-l;}
+QFrame#suggestion {background:@sunken;border:1px solid @line;border-radius:@radius-m;}
+QFrame#divider {background:@line;border:0;min-height:1px;max-height:1px;}
+QFrame#vertical {background:@stroke;border:0;min-width:1px;max-width:1px;min-height:22px;max-height:22px;}
+
+QLabel#title {font-size:@fs-title;font-weight:700;}
+QLabel#logo {font-size:@fs-l;font-weight:700;}
+QLabel#headline {font-size:@fs-xl;font-weight:600;}
+QLabel#sub {font-size:@fs-l;font-weight:600;}
+QLabel#item {font-size:@fs-m;font-weight:600;}
+QLabel#clock,QLabel#clockLimit {font-size:22px;font-weight:600;}
+QLabel#dim {color:@dim;font-size:@fs-s;}
+QLabel#muted,QLabel#fraction,QLabel#wordCount {color:@soft;font-size:@fs-xs;}
+QLabel#caption {color:@soft;font-size:@fs-xs;font-weight:600;}
+QLabel#mint {color:@accent;font-size:@fs-s;font-weight:600;}
+QLabel#warning {color:@warn;font-size:@fs-s;}
+QLabel#oldPhrase {color:@dim;}
+QLabel#newPhrase {color:@accent;font-weight:600;}
+QLabel#pill,QLabel#live,QLabel#attention,QLabel#category,QLabel#personalTag {border-radius:@radius-s;padding:4px 9px;font-size:@fs-xs;font-weight:600;}
+QLabel#pill,QLabel#personalTag {color:@ok;background:@okbg;}
 QLabel#live {color:@red;background:@redbg;}
-QLabel#warning {color:@warn;font-size:13px;}
-QPushButton#keycap {background:@surface;border:1px solid @stroke;border-bottom:2px solid @stroke;border-radius:6px;color:@dim;padding:3px 8px;font-size:12px;font-weight:600;}
-QPushButton, QComboBox {background:@surface;border:1px solid @stroke;border-radius:10px;padding:10px 14px;font-weight:500;}
-QPushButton:hover, QComboBox:hover {background:@hover; border-color:@off;}
-QPushButton:pressed {background:@tint;}
-QPushButton:focus, QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus {border-color:@accent;}
-QPushButton#nav {padding:12px 13px;text-align:left;background:transparent;color:@dim;border:none;border-radius:10px;font-size:14px;}
-QPushButton#nav:hover, QPushButton#flat:hover {background:@hover;color:@text;}
-QPushButton#nav:checked {background:@tint;color:@accent;font-weight:600;}
-QPushButton#emptyAction {padding:5px 11px;color:@accent;background:@field;border:1px solid @stroke;font-size:13px;font-weight:600;}
-QPushButton#emptyAction:hover,QPushButton#emptyAction:focus {background:@tint;border:1px solid @accent;}
-QFrame#deck {border:1px solid @stroke;border-radius:19px;background:@surface;}
-QLabel#wordCount {background:@field;color:@dim;border-radius:8px;font-size:12px;padding:4px 8px;}
-QFrame#dropTarget {background:@tint;border:2px dashed @accent;border-radius:18px;}
-QWidget#studio QLabel {color:white;}
-QWidget#studio QLabel#dim {color:#dfdbff;}
-QWidget#studio QPushButton#keycap {background:rgba(255,255,255,24);border:1px solid rgba(255,255,255,65);color:#ffffff;border-radius:7px;padding:4px 8px;font-size:12px;}
-QWidget#studio QPushButton#keycap:hover,QWidget#studio QPushButton#keycap:focus {background:rgba(255,255,255,52);border:1px solid #d6ceff;}
-QWidget#studio QPushButton#flat {color:white;background:rgba(255,255,255,24);}
-QWidget#studio QPushButton#flat:hover {background:rgba(255,255,255,53);}
-QWidget#studio QProgressBar {background:#494573;border-radius:5px;}
-QWidget#studio QProgressBar::chunk {background:#b4a1ff;border-radius:5px;}
-QPushButton#flat {border:0;background:transparent;padding:7px 8px;color:@dim;font-size:13px;}
-QPushButton#hardware {text-align:left;background:@field;border:1px solid @stroke;color:@text;font-size:13px;padding:10px;}
-QPushButton#hardware:hover {background:@tint;}
-QPushButton#switchText {background:transparent;border:none;padding:2px 0;color:@dim;font-size:13px;}
-QPushButton#switchText:hover {color:@accent;}
-QPushButton#keycap:hover {color:@accent;border-color:@accent;}
-QPushButton#recorder {border:0;background:transparent;padding:0;}
-QPushButton#primary, QPushButton#go, QPushButton#stop {color:#ffffff;background:#6541e6;border:none;font-weight:600;}
-QPushButton#go, QPushButton#stop {border-radius:12px;font-size:15px;padding:14px 20px;min-width:139px;}
-QPushButton#go:hover,QPushButton#primary:hover {background:#5630d8;}
-QPushButton#stop {background:#db365b;}
-QPushButton:disabled,QPushButton#primary:disabled,QPushButton#go:disabled,QComboBox:disabled {background:@hover;color:@soft;}
-QPushButton#switchText:disabled, QPushButton#flat:disabled, QPushButton#nav:disabled {background:transparent;color:@soft;}
-QPushButton#flat:focus {background:@tint;}
-QPushButton#nav:focus:!checked {background:@hover;}
-QComboBox {padding:8px 31px 8px 12px;min-width:76px;}
-QComboBox#choice {padding:10px 30px 10px 36px;background:transparent;border:none;font-size:14px;}
-QComboBox#choice:hover, QComboBox#choice:focus {background:@hover;}
-QComboBox::drop-down{border:none;width:24px;} QComboBox::down-arrow {image:none;}
-QComboBox QAbstractItemView, QMenu {background:@surface;border:1px solid @stroke;selection-background-color:@tint;selection-color:@accent;outline:none;padding:6px;}
-QComboBox QAbstractItemView::item {min-height:28px;}
-QMenu::item {padding:8px 18px;} QMenu::item:selected {background:@tint;}
-QMenu::separator {height:1px;background:@stroke;margin:5px;}
-QLineEdit,QPlainTextEdit,QTextBrowser#testReport {background:@surface;border:1px solid @stroke;border-radius:11px;padding:11px;selection-background-color:#7555e8;selection-color:white;}
-QPlainTextEdit {font-size:16px;}
-QPlainTextEdit#historyPreview {background:@field;border:1px solid @line;border-radius:12px;padding:12px;}
-QPlainTextEdit#editor {background:transparent;border:none;padding:4px 1px;font-size:18px;}
-QTableView {background:@surface;gridline-color:@line;border:none;selection-background-color:@tint;selection-color:@accent;outline:0;}
-QTableView#training::item:selected {color:@text;background:@tint;}
-QTableView#training::item:hover:!selected {background:@hover;}
-QTableView#training {selection-background-color:@tint;selection-color:@text;}
-QTableView::item:hover:!selected {background:@hover;}
-QTableView::item {padding-left:6px;border-bottom:1px solid @line;}
-QHeaderView::section {background:@field;color:@dim;padding:11px 6px;border:none;font-size:12px;font-weight:600;}
-QScrollBar:vertical {background:transparent;width:8px;} QScrollBar::handle:vertical {background:@off;min-height:32px;border-radius:4px;}
-QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}
-QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:none;}
-QToolTip {color:@text;background:@surface;border:1px solid @stroke;padding:6px;}
-QDialog#review QCheckBox {background:@surface;padding:12px;border-radius:8px;spacing:10px;}
-QDialog#review QCheckBox::indicator {width:15px;height:15px;border:1px solid @dim;border-radius:5px;}
-QDialog#review QCheckBox::indicator:checked {background:@accent;border:3px solid @tint;width:11px;height:11px;}
-QProgressBar {background:@off;border:0;border-radius:5px;}
-QProgressBar::chunk {background:@accent;border-radius:5px;}
-QStackedWidget#transcript {background:transparent;}
+QLabel#attention {color:@warn;background:@warnbg;}
+QLabel#category {color:@accent;background:@tint;}
+
+QPushButton {border-radius:@radius-m;font-weight:500;}
 """
+    + button_rules()
+    + """
+QPushButton#primary,QPushButton#stop,QPushButton#decide {font-weight:600;}
+QPushButton#flat,QPushButton#decide,QPushButton#switchText,QPushButton#hardware {font-size:@fs-s;}
+QPushButton#nav {text-align:left;}
+QPushButton#hardware {text-align:left;}
+QPushButton#nav:checked,QPushButton#navSlim:checked {background:@tint;color:@accent;font-weight:600;}
+QPushButton#flat:checked {background:@tint;}
+QPushButton#action:checked {background:@tint;color:@accent;border-color:@accent;}
+QPushButton#keycap {border-bottom-width:2px;border-radius:@radius-s;font-size:@fs-xs;font-weight:600;}
+QPushButton#switchText:hover {color:@accent;}
+QWidget#studio QLabel#headline,QWidget#studio QLabel#clock {color:#ffffff;}
+QWidget#studio QLabel#clockLimit,QWidget#studio QLabel#warning {color:#ffd479;}
+QWidget#studio QLabel#dim {color:#dfdbff;}
+QWidget#studio QPushButton#keycap,QWidget#studio QPushButton#glass {background:rgba(255,255,255,26);color:#ffffff;border:1px solid rgba(255,255,255,66);}
+QWidget#studio QPushButton#keycap:hover,QWidget#studio QPushButton#glass:hover {background:rgba(255,255,255,54);}
+QWidget#studio QPushButton#keycap:pressed,QWidget#studio QPushButton#glass:pressed {background:rgba(255,255,255,80);}
+QWidget#studio QPushButton#keycap[ring="true"],QWidget#studio QPushButton#glass[ring="true"] {border:2px solid #ffffff;}
+QWidget#studio QProgressBar {background:rgba(255,255,255,40);}
+QWidget#studio QProgressBar::chunk {background:#b4a1ff;}
+QPushButton#recorder,QPushButton#recorder:hover,QPushButton#recorder:disabled {border:0;background:transparent;padding:0;}
+
+QComboBox {background:@surface;border:1px solid @stroke;border-radius:@radius-m;padding:8px 30px 8px 12px;font-weight:500;}
+QComboBox:hover {background:@hover;}
+QComboBox:disabled {background:@sunken;color:@faint;border-color:@line;}
+QComboBox#choice {padding:8px 30px 8px 35px;background:transparent;border:0;}
+QComboBox::drop-down {border:0;width:24px;}
+QComboBox::down-arrow {image:none;}
+QComboBox QAbstractItemView,QMenu {background:@surface;border:1px solid @stroke;selection-background-color:@tint;selection-color:@accent;outline:0;padding:5px;}
+QComboBox QAbstractItemView::item {min-height:30px;}
+QMenu::item {padding:8px 20px;border-radius:@radius-s;}
+QMenu::item:selected {background:@tint;color:@accent;}
+QMenu::separator {height:1px;background:@line;margin:5px;}
+
+QLineEdit,QPlainTextEdit,QTextBrowser {background:@surface;border:1px solid @stroke;border-radius:@radius-m;padding:8px 10px;selection-background-color:@fill;selection-color:@onfill;}
+QLineEdit:focus,QPlainTextEdit:focus,QTextBrowser:focus,QComboBox:focus {border-color:@accent;}
+QLineEdit:disabled,QPlainTextEdit:disabled {background:@sunken;color:@soft;}
+QPlainTextEdit#historyPreview {background:@sunken;border-color:@line;}
+QPlainTextEdit#editor {background:transparent;border:0;padding:2px 0;font-size:18px;}
+QPlainTextEdit#sample {background:transparent;border:0;padding:0;font-size:@fs-l;}
+
+QTableView {background:@surface;border:0;selection-background-color:@tint;selection-color:@text;outline:0;}
+QTableView::item {padding-left:6px;border-bottom:1px solid @line;}
+QTableView::item:hover:!selected {background:@hover;}
+QTableView::item:selected {background:@tint;color:@text;}
+QHeaderView {background:@surface;}
+QHeaderView::section {background:@surface;color:@soft;padding:8px 6px 8px 9px;border:0;border-bottom:1px solid @stroke;font-size:@fs-xs;font-weight:600;}
+QScrollBar {background:transparent;margin:0;}
+QScrollBar:vertical {width:10px;}
+QScrollBar:horizontal {height:10px;}
+QScrollBar::handle {background:@stroke;border-radius:3px;margin:2px;}
+QScrollBar::handle:vertical {min-height:36px;}
+QScrollBar::handle:horizontal {min-width:36px;}
+QScrollBar::handle:hover {background:@off;}
+QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0;}
+QScrollBar::add-page,QScrollBar::sub-page {background:none;}
+QProgressBar {background:@press;border:0;border-radius:3px;min-height:6px;max-height:6px;}
+QProgressBar::chunk {background:@accent;border-radius:3px;}
+QToolTip {color:@text;background:@surface;border:1px solid @stroke;padding:6px 8px;font-size:@fs-s;}
+"""
+)
 
 
 def apply_theme(app, dark):
     global DARK
     DARK = dark
     sheet = STYLE
-    for name, value in sorted(PALETTES[DARK].items(), key=lambda pair: -len(pair[0])):
+    for name, value in sorted((PALETTES[DARK] | METRICS).items(), key=lambda pair: -len(pair[0])):
         sheet = sheet.replace("@" + name, value)
     app.setStyleSheet(sheet)
     for w in QApplication.allWidgets():
         if isinstance(w, QPushButton) and getattr(w, "glyph", None):
             w.setIcon(icon(w.glyph, w.glyph_color))
-        if isinstance(w, SearchBox):
+        elif isinstance(w, SearchBox):
             w.search_icon.setIcon(icon("search", DIM))
-        if isinstance(w, (Switch, Combo)):
+        elif isinstance(w, Note):
+            w.refresh()
+        elif isinstance(w, (Switch, Combo)):
             w.update()

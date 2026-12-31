@@ -3,7 +3,8 @@
 import re
 from difflib import SequenceMatcher
 
-from PySide6.QtGui import QColor, QTextCursor
+from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QPainter, QPen, QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -13,7 +14,54 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui import Combo, box, button, label, tone
+from ui import ACCENT, KEYBOARD, Combo, box, button, fit, icon, label, tone
+
+
+class Choice(QCheckBox):
+    """A full-width row with a visible tick. The phrase shortens to fit the dialog."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.ring = False
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
+
+    def sizeHint(self):
+        return QSize(super().sizeHint().width(), 42)
+
+    def minimumSizeHint(self):
+        return QSize(80, 42)
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def focusInEvent(self, event):
+        self.ring = event.reason() in KEYBOARD
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.ring = False
+        super().focusOutEvent(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        on, hover = self.isEnabled(), self.underMouse()
+        p.setPen(QPen(QColor(tone(ACCENT if self.ring else "stroke")), 2 if self.ring else 1))
+        p.setBrush(QColor(tone("hover" if hover and on else ("surface" if on else "sunken"))))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 8, 8)
+        mark = QRectF(13, self.height() / 2 - 9, 18, 18)
+        ticked = self.isChecked() and on
+        p.setPen(Qt.NoPen if ticked else QPen(QColor(tone("off" if on else "stroke")), 1.4))
+        p.setBrush(QColor(tone("fill")) if ticked else Qt.NoBrush)
+        p.drawRoundedRect(mark, 5, 5)
+        if ticked:
+            icon("check", "onfill", 14).paint(p, mark.adjusted(2, 2, -2, -2).toRect())
+        p.setPen(QColor(tone("text" if on else "faint")))
+        area = self.rect().adjusted(42, 0, -12, 0)
+        p.drawText(area, Qt.AlignVCenter, self.fontMetrics().elidedText(self.text(), Qt.ElideRight, area.width()))
+        p.end()
+
 
 
 class Review(QDialog):
@@ -21,12 +69,12 @@ class Review(QDialog):
         super().__init__(owner)
         self.setWindowTitle("Запомнить исправления")
         self.setObjectName("review")
-        self.resize(600, min(630, 224 + len(pairs) * 52))
+        fit(self, 600, min(630, 236 + len(pairs) * 50))
         body = box(self, False, 22, 14)
         self.lessons = lessons or {}
         self.profile = profile
         bar = box(None, True)
-        bar.addWidget(label("Запомнить правки", "sub"))
+        bar.addWidget(label("Запомнить правки", "headline"))
         bar.addStretch()
         self.mode = Combo()
         if self.lessons:
@@ -47,7 +95,7 @@ class Review(QDialog):
         rows = box(view, False, 0, 6)
         self.options = []
         for pair in pairs:
-            check = QCheckBox(f"{pair[0]}    →    {pair[1]}")
+            check = Choice(f"{pair[0]}    →    {pair[1]}")
             check.setChecked(True)
             check.setToolTip(check.text())
             self.options.append((check, pair))
@@ -56,7 +104,7 @@ class Review(QDialog):
         body.addWidget(sc, 1)
         footer = box(None, True)
         footer.addStretch()
-        footer.addWidget(button("Отмена", self.reject, None, "flat"))
+        footer.addWidget(button("Отмена", self.reject))
         self.save = button(" Запомнить", self.accept, "check", "primary")
         footer.addWidget(self.save)
         for check, _ in self.options:
@@ -125,14 +173,14 @@ class Comparison(QDialog):
         super().__init__(owner)
         self.setObjectName("review")
         self.setWindowTitle("Сравнить текст")
-        self.resize(820, 445)
+        fit(self, 820, 445)
         col = box(self, False, 22, 16)
-        col.addWidget(label("Что изменилось", "title"))
+        col.addWidget(label("Что изменилось", "headline"))
         text = box(None, True, 0, 14)
         changed = changed_words(raw, edited)
         for side, (name, value) in enumerate((("Распознано", raw), ("В редакторе", edited))):
             part = box(None, False, 0, 8)
-            part.addWidget(label(name, "mint" if value == edited else "dim"))
+            part.addWidget(label(name, "item"))
             view = QPlainTextEdit()
             view.setReadOnly(True)
             view.setPlainText(value)

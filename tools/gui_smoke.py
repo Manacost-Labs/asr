@@ -3,11 +3,14 @@
 import queue
 import tempfile
 import threading
+import time
 from array import array
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
+from PySide6.QtGui import QWheelEvent
+from PySide6.QtTest import QTest
 
 from benchmark import Reading
 from controls import changed_words
@@ -562,8 +565,173 @@ def check():
         assert "Бармен Боб" in w.editor.toPlainText() and w.review.edits
         w.review.flip.click()
         assert "Бармин Боб" in w.editor.toPlainText()
+        # Layout follows the window size. Icons keep their names when the rail is narrow.
+        w.navigate(0)
+        w.resize(w.minimumSize())
+        app.processEvents()
+        assert not w.nav[3].text() and w.nav[3].accessibleName() == "История"
+        assert w.nav[3].toolTip().startswith("История  ·  ")
+        assert w.rail.width() + w.stack.widget(0).minimumSizeHint().width() <= w.width()
+        w.resize(1140, 790)
+        app.processEvents()
+        assert w.nav[3].text().strip() == "История" and w.brand_text.isVisible()
+        # The ribbons never stop on screen and cost nothing on another page.
+        for _ in range(600):
+            w.wave.step()
+        flowed = w.wave.time
+        w.wave.step()
+        assert w.phase == "ready" and w.wave.timer.isActive() and w.wave.time > flowed
+        w.navigate(4)
+        assert not w.wave.timer.isActive()
+        # A covered window only checks whether it is visible again.
+        w.navigate(0)
+        flowed = w.wave.time
+        with patch.object(w.wave, "pace", return_value=w.wave.COVERED):
+            w.wave.step()
+        assert w.wave.time == flowed and w.wave.timer.interval() == w.wave.COVERED
+        w.wave.step()
+        assert w.wave.time > flowed and w.wave.timer.interval() < w.wave.COVERED
+        convenience(app, w)
+        # Long texts are edited in a thread. Cancelling keeps the previous text.
+        long = "На полях сражений нужно опать таверну. " * 200
+        for cancelled in (False, True):
+            before = w.editor.toPlainText()
+            w.discard = False
+            w.set_phase("processing")
+            w.result(long)
+            assert w.phase == "processing" and w.editor.toPlainText() == before
+            if cancelled:
+                w.cancel()
+            deadline = time.monotonic() + 20
+            while w.phase == "processing" and time.monotonic() < deadline:
+                w.poll()
+                time.sleep(0.005)
+            assert w.phase == "ready"
+            if cancelled:
+                assert w.editor.toPlainText() == before
+            else:
+                assert w.editor.toPlainText().count("апать таверну") == 200
+        # A result that arrives after a failure must not land in the next phrase.
+        before = w.editor.toPlainText()
+        w.set_phase("processing")
+        w.result(long.replace("опать", "роллить"))
+        w.set_phase("error")
+        w.set_phase("processing")
+        deadline = time.monotonic() + 20
+        while w.jobs.empty() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        w.run_jobs()
+        assert w.phase == "processing" and w.editor.toPlainText() == before
+        w.idle("")
+        # Space on the record button must not end up on «Отмена» while the engine is busy.
+        w.record.setFocus()
+        w.set_phase("processing")
+        assert not w.abort.hasFocus() and not w.record.isEnabled()
+        w.idle("")
+        assert w.focusWidget() is w.record
+        # A stopped engine can be started again from the same button.
+        w.backend.events.put(("error", "Движок остановился."))
+        w.poll()
+        assert w.phase == "error" and w.record.isEnabled() and w.note.problem
+        with patch("desktop.backend_for", return_value=Stub()):
+            w.record.click()
+        assert w.phase == "loading"
+        w.poll()
+        assert w.phase == "ready" and not w.note.problem
         w.shutdown()
+        assert "Последнее слово" in w.personal.read_text(encoding="utf-8")
         w.close()
+
+
+def convenience(app, w):
+    """Small things that save the text, the settings and the time of the user."""
+
+    def press(widget, key, modifier=Qt.NoModifier):
+        w.activateWindow()  # the offscreen platform also activates the quick panel
+        widget.setFocus()
+        app.processEvents()
+        QTest.keyClick(widget, key, modifier)
+
+    # The wheel scrolls the page and leaves the settings alone.
+    chosen = w.quality.currentIndex()
+    spot = QPointF(w.quality.rect().center())
+    for turn in (-120, 120):
+        event = QWheelEvent(
+            spot, w.quality.mapToGlobal(spot), QPoint(), QPoint(0, turn),
+            Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False,
+        )
+        app.sendEvent(w.quality, event)
+        assert w.quality.currentIndex() == chosen
+    # A new recording offers the text it replaced, with the user's own edits.
+    w.keep.setChecked(True)
+    w.append_mode.setChecked(False)
+    w.set_phase("processing")
+    w.result("Первая фраза")
+    first = w.editor.toPlainText() + " и моя правка"
+    w.editor.setPlainText(first)
+    baseline = w.baseline
+    w.set_phase("processing")
+    assert not w.previous_btn.isVisible()
+    w.result("Вторая фраза")
+    second = w.editor.toPlainText()
+    assert w.previous_btn.isVisible() and w.previous_btn.accessibleName() == "Прежний текст"
+    w.previous_btn.click()
+    assert w.editor.toPlainText() == first and w.baseline == baseline and w.learn_btn.isEnabled()
+    assert w.previous_btn.accessibleName() == "Новый текст"
+    w.previous_btn.click()
+    assert w.editor.toPlainText() == second and w.previous_btn.accessibleName() == "Прежний текст"
+    w.clear()
+    w.previous_btn.click()
+    assert w.editor.toPlainText() == second and not w.previous_btn.isVisible()
+    # Cleared history can be brought back. Switching it off forgets everything at once.
+    records = list(w.session)
+    assert len(records) > 1
+    w.filter_text.clear()
+    w.navigate(3)
+    w.clear_history.click()
+    assert not w.session and w.clear_history.isEnabled() and "Вернуть" in w.clear_history.text()
+    w.clear_history.click()
+    assert w.session == records and "Очистить" in w.clear_history.text()
+    w.clear_history.click()
+    w.drop_timer.timeout.emit()
+    assert not w.session and not w.dropped and not w.clear_history.isEnabled()
+    w.session[:] = records
+    w.history()
+    w.clear_history.click()
+    w.keep.setChecked(False)
+    assert not w.session and not w.dropped and w.previous is None
+    w.keep.setChecked(True)
+    w.session[:] = records
+    w.history()
+    # The keyboard reaches a record from the search field and opens it.
+    press(w.filter_text, Qt.Key_Down)
+    assert w.focusWidget() is w.log
+    QTest.keyClick(w.log, Qt.Key_Down)
+    assert w.log.currentIndex().row() == 1
+    QTest.keyClick(w.log, Qt.Key_Return)
+    assert w.stack.currentIndex() == 0 and w.editor.toPlainText() == records[1][2]
+    w.navigate(3)
+    w.copy_row.click()
+    assert w.copy_row.text() == " Скопировано" and app.clipboard().text() == w.logmodel.items[0][2]
+    # Pages open by number, in the order of the rail.
+    for n, page in enumerate((0, 3, 1, 2, 5, 6, 4), 1):
+        press(w, Qt.Key_0 + n, Qt.ControlModifier)
+        assert w.stack.currentIndex() == page, (n, w.stack.currentIndex())
+    w.navigate(0)
+    # A muted microphone is reported during the recording, not after it.
+    w.hotkey("down")
+    assert w.phase == "recording"
+    w.capture.size, w.capture.last_packet = 32000 * 4, time.monotonic()
+    w.capture.level = 0
+    w.poll()
+    assert w.silent and w.bar.silent and "Не слышу" in w.key_help.text()
+    w.capture.level = 0.2
+    w.poll()
+    assert not w.silent and not w.bar.silent and "Не слышу" not in w.key_help.text()
+    w.cancel()
+    assert w.phase == "ready"
+    # Words typed just before the exit are not lost.
+    w.words.setPlainText(w.words.toPlainText() + "\nПоследнее слово")
 
 
 if __name__ == "__main__":
