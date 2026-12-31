@@ -462,7 +462,7 @@ TITLE = re.compile(r"[А-ЯЁа-яё]+(?:[ ’'-][А-ЯЁа-яё]+){1,4}")
 PROPER = re.compile(r"[А-ЯЁ][а-яё]+(?:[ -][А-ЯЁ][а-яё]+){1,3}")
 NAME_SPAN = re.compile(r"[а-яё]+(?:(?:[ ’'‑-]|,[ \t]+)[а-яё]+)*", re.I)
 CARD_SCENE = re.compile(
-    r"^(?:разыгра|поставь$|поставим$|выстав|скопир|продай$|покупаем$|поставил|купил|взял|берем$|беру$|ищем$|возьми|дайв|апаем|играю$|играем$|играешь$|бг$|хар[т]?стоун|таверн|раскоп|карт[уыае]|колод|лобби|триплет|боев|клич|хрип|мурлок|фриз|бафф|ролл|муллиган|предсмертн|заклинан|разыгр|удваива|провокац|синерги|батлграунд|дракон|сверхурон|сущест|комб[аыу]|легендарк|мет[аеуы]$)"
+    r"^(?:поставь$|постави|выстав|скопир|продай$|продать$|покупаем$|купи|брать$|искать$|взял|берем$|беру$|ищем$|возьми|дайв|апаем|играю$|играем$|играешь$|бг$|хар[т]?стоун|таверн|раскоп|карт[уыае]|колод|лобби|триплет|боев|клич|хрип|мурлок|фриз|бафф|ролл|муллиган|предсмертн|заклинан|разыгр|удваива|провокац|синерги|батлграунд|дракон|сверхурон|сущест|комб[аыу]|легендарк|мет[аеуы]$)"
 )
 
 
@@ -471,7 +471,9 @@ def shape(ph):
     stem = catalog.REPEAT.sub(r"\1", VOWELS.sub("", ph))
     if len(stem) < 4:
         return None
-    return (stem + (":" + ph[-1] if ph[-1] in "аеиоу" else "")).encode("cp1251")
+    # Do not let reducing repeated consonants merge Манашторм with Манаштормом.
+    ending = ph[-1] if ph[-1] in "аеиоу" else "м" if ph.endswith(("мам", "мем")) else ""
+    return (stem + (":" + ending if ending else "")).encode("cp1251")
 
 
 @lru_cache(maxsize=1)
@@ -534,9 +536,7 @@ def title_candidate(original, bg, scene, isolated):
     words = TOKEN.findall(name)
     if not named and (not scene or len(words) == len(split)):
         return None
-    if not scene and (
-        not PROPER.fullmatch(name) or len(ph) < 10 or len(split) > 1 and len(split) != len(words)
-    ):
+    if not scene and (not PROPER.fullmatch(name) or len(ph) < 10):
         return None
     canonical = catalog.sound(name)
     if ph[:2] != canonical[:2]:
@@ -559,7 +559,7 @@ def title_candidate(original, bg, scene, isolated):
         return None
     if len(split) > 1 and min(len(split[0]), len(split[-1])) < 2:
         return None
-    if not scene and len(split) > 1 and ph != canonical:
+    if not scene and len(split) > 1 and ph != canonical and (len(code) < 8 or len(ph) < 12):
         return None
     return Entry(name, "карта", available)
 
@@ -822,6 +822,23 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None, p
                             a and text[a - 1].isalnum() or b < len(text) and text[b].isalnum()
                         ):
                             picked = title_candidate(original, bg, scene, isolated)
+                    # A split like «Милхаус мана шторм» contains a shorter catalogue
+                    # entry. Only rejoin an exact full-name pronunciation in this case.
+                    if (
+                        picked
+                        and title_tokens
+                        and len(title_tokens) < j - i
+                        and PROPER.fullmatch(picked.text)
+                        and j - i > len(picked.text.split())
+                        and catalog.sound(original) == catalog.sound(picked.text)
+                        and not (
+                            i
+                            and tokens[i - 1].start() in literal
+                            or j < len(tokens)
+                            and tokens[j].start() in literal
+                        )
+                    ):
+                        title_tokens = []
                     if title_tokens:
                         if catalog.normalize(original) in catalog.literal_index()[1]:
                             if not picked or catalog.normalize(original) != catalog.normalize(picked.text):
