@@ -101,7 +101,7 @@ def evaluate(dataset, beams):
         "p95",
         statistics.quantiles(latency, n=20, method="inclusive")[18],
     )
-    if dataset in ("eval_ru_08.csv", "eval_ru_09.csv"):
+    if dataset in ("eval_ru_08.csv", "eval_ru_09.csv", "holdout_ru_09.csv"):
         for key, counts in sorted(groups.items()):
             print("Fresh phrases", key, dict(counts))
 
@@ -111,3 +111,4 @@ if __name__ == "__main__":
     evaluate("eval_ru_07.csv", (4,))
     evaluate("eval_ru_08.csv", (4,))
     evaluate("eval_ru_09.csv", (4,))
+    evaluate("holdout_ru_09.csv", (4,))

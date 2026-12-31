@@ -92,6 +92,20 @@ class LocalAdaptation(TestCase):
                 self.m.remove(self.m.rows[0])
         self.assertEqual(len(self.m.rows), 1)
 
+    def test_vowel_reduction(self):
+        for raw, actual in (
+            ("Латхиба", "Лотхиба"),
+            ("Кильтузат", "Кел'Тузад"),
+            ("Дрожеглота", "Дрыжеглота"),
+            ("Зельякса", "Зиллиакса"),
+            ("Мюлхаус Монашторм", "Миллхаус Манашторм"),
+        ):
+            phrase = f"В колоду добавил {raw}."
+            self.assertEqual(correct(phrase), phrase.replace(raw, actual))
+            self.assertEqual(correct(phrase, names=False), phrase)
+            self.assertEqual(correct(f"На концерте выступил {raw}."), f"На концерте выступил {raw}.")
+        self.assertEqual(correct("В колоду добавил Латхиба.", bg=True), "В колоду добавил Латхиба.")
+
     def test_card_and_slang(self):
         for a, b in (
             ("В колоду добавил кел тузада.", "В колоду добавил Кел'Тузада."),

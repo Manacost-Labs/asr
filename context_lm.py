@@ -150,7 +150,7 @@ SLANG = {
     },
     "мурлок": {"мурлоков": "мувлоков|мурлаков|мур локов", "мурлок": "мувлок|мурлак|мур лок"},
     "клич": {
-        "боевые кличи": "боевые отличия|боевые ключи|боевые клики",
+        "боевые кличи": "боевые отличия|боевые кличия|боевые ключи|боевые клики",
         "боевой клич": "боевой ключ|боевой клик",
     },
     "муллиган": {"муллиган": "мулиган|мулли ган|малиган"},
@@ -285,7 +285,7 @@ def joined(text):
 @lru_cache(maxsize=1)
 def vocabulary():
     catalog.literal_index()
-    special_names()
+    vowel_variants()
     catalogue = {}
     for ru, _, _, group in catalog.rows():
         catalogue[ru] = catalogue.get(ru, False) or group == "battlegrounds"
@@ -402,6 +402,41 @@ def special_names():
     return {k: next(iter(rows)) for k, rows in out.items() if len(rows) == 1}
 
 
+VOWELS = re.compile("[аеиоуыэюяё]+")
+
+
+def consonant_key(spoken):
+    # Reduce vowel clusters without collapsing inflectional endings.
+    sound = catalog.sound(spoken)
+    return VOWELS.sub("_", sound), spoken[-1] if spoken[-1] in "аяуюеыи" else ""
+
+
+@lru_cache(maxsize=1)
+def vowel_variants():
+    index = defaultdict(set)
+    for spoken, entry in special_names().items():
+        if len(spoken) >= 6:
+            index[consonant_key(spoken)].add(entry)
+    return {k: next(iter(group)) for k, group in index.items() if len(group) == 1}
+
+
+def spoken_name(text):
+    raw = speech_key(text)
+    direct = special_names().get(raw)
+    if direct or len(raw) < 6 or len(raw) > 32:
+        return direct
+    near = vowel_variants().get(consonant_key(raw))
+    if near:
+        canonical = speech_key(near.text)
+        if abs(len(raw) - len(canonical)) > 1:
+            return None
+        length = max(len(raw), len(canonical))
+        limit = 1 if length < 8 else 2 if length < 12 else 3
+        if catalog.near(catalog.sound(raw), catalog.sound(canonical), limit) <= limit:
+            return near
+    return None
+
+
 def names_for(original, bg, index, known, right=()):
     if catalog.normalize(original) in known:
         return []
@@ -430,7 +465,7 @@ def names_for(original, bg, index, known, right=()):
             "рогнара": "рагнарос",
             "рагнара": "рагнарос",
         }.get(raw, raw)
-    special = special_names().get(speech_key(raw))
+    special = spoken_name(raw)
     if special and (not bg or special.bg) and special.text.casefold() != original.casefold():
         return [special]
     if not 6 <= len(raw) <= 48:
@@ -519,7 +554,7 @@ def decide(lm, candidates, left, right, original=""):
     if game and len(candidates) == 1:
         candidate = candidates[0]
         if candidate.label in CARD_LABELS and (
-            special_names().get(speech_key(original)) == candidate
+            spoken_name(original) == candidate
             or candidate.label in ("ривендер", "рагнарос")
             and joined(original) in {"титривендера", "титревендера", "рогнара", "рагнара"}
         ):
@@ -636,7 +671,7 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None, p
                     if any(t.start() in literal for t in tokens[i:j]):
                         # Never change a valid part of a title. Allow a longer known name
                         # only when every protected word would stay in its original position.
-                        exact = special_names().get(speech_key(original)) if names and not alias else None
+                        exact = spoken_name(original) if names and not alias else None
                         expected = TOKEN.findall(exact.text.casefold()) if exact else []
                         if len(expected) != j - i or any(
                             t.start() in literal and expected[k] != words[i + k]
