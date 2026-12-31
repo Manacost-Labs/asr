@@ -10,6 +10,8 @@ use std::collections::HashMap;
 const NONE: u32 = u32::MAX;
 pub const SPACE: usize = 0;
 const SOFT: usize = 56;
+/// Letters that the model misses most often.
+const LOST: &str = "йтлхнрвгэуы";
 /// Latin columns of the raw head, apostrophe included.
 pub const LATIN: std::ops::Range<usize> = 1..28;
 const FAR: f32 = 1e9;
@@ -17,7 +19,7 @@ const FAR: f32 = 1e9;
 /// Regret budgets in nats, by phrase tier: curated and personal phrases, invented names,
 /// names made of dictionary words.
 #[derive(Clone, Copy, Debug)]
-pub struct Limits { pub base: [f32; 5], pub letter: [f32; 5], pub top: [f32; 5], pub single: f32, pub strange: [f32; 5], pub vowel: f32, pub voice: f32, pub skip: f32, pub double: f32, pub gap: f32, pub free: [f32; 5], pub declined: f32, pub real: f32, pub words: Weights }
+pub struct Limits { pub base: [f32; 5], pub letter: [f32; 5], pub top: [f32; 5], pub single: f32, pub strange: [f32; 5], pub vowel: f32, pub voice: f32, pub skip: f32, pub lost: f32, pub double: f32, pub gap: f32, pub free: [f32; 5], pub declined: f32, pub real: f32, pub words: Weights }
 
 impl Default for Limits {
     fn default() -> Self {
@@ -25,7 +27,7 @@ impl Default for Limits {
         Self {
             base: [1.0, 0.2, 0.0, 1.5, 3.0], letter: [1.1, 1.3, 0.6, 1.5, 1.0], top: [22.0, 22.0, 7.0, 22.0, 12.0], free: [3.5, 5.0, 5.0, 4.0, 5.0],
             strange: [2.3, 3.0, 1.0, 3.0, 3.0], single: 0.0, declined: 2.0,
-            vowel: 0.8, voice: 5.0, skip: 2.5, double: 1.5, gap: 1.0, real: 1.0, words: Weights { known: 4.2, common: 0.7, unknown: 5.0, letter: 5.0, width: 8 },
+            vowel: 0.8, voice: 5.0, skip: 2.5, lost: 4.5, double: 1.5, gap: 1.0, real: 1.0, words: Weights { known: 4.2, common: 0.7, unknown: 5.0, letter: 5.0, width: 8 },
         }
     }
 }
@@ -226,7 +228,7 @@ impl Lexicon {
                 }
             }
             relax(&mut next, 0, (cost[SPACE], t as u32 + 1));
-            // A name may lose a soft sign, one of two equal letters or the gap between its words.
+            // A name may lose a soft sign, a weak letter, one of two equal letters or the gap between its words.
             let mut i = 0;
             while i < fresh.len() {
                 let state = fresh[i];
@@ -239,6 +241,7 @@ impl Lexicon {
                     let penalty = if matches!(RAW[k as usize], 'ь' | 'ъ') { self.limits.skip }
                         else if k == self.nodes[node as usize].token { self.limits.double }
                         else if k as usize == SPACE { self.limits.gap * 2.0 }
+                        else if LOST.contains(RAW[k as usize]) { self.limits.lost }
                         else { continue };
                     let target = if k == self.nodes[node as usize].token { child * 2 + (state & 1) } else { child * 2 + 1 };
                     let value = (score + penalty, from);
@@ -574,6 +577,7 @@ mod tests {
         let hint = "\tБранн Бронзобород";
         assert_eq!(text(hint, "купил бран б|пронзаборот|д", "купил бран прона"), "Купил Бранн Бронзобород");
         assert_eq!(text(hint, "купил барабан и бороду", "купил барабан и"), "Купил барабан и бороду");
+        assert_eq!(text("винрейт", "какой венрет тут", "какой венрет ту"), "Какой винрейт тут");
         // Every letter after «мех» is almost as likely to be nothing.
         let mut unsure = heads("вот механостадмиран", "вот механ");
         for t in 14..unsure.frames { unsure.raw[t * (RAW_BLANK + 1) + RAW_BLANK] = -0.2; }
