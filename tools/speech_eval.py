@@ -26,7 +26,8 @@ def evaluate(dataset, beams, profile=FULL):
     with open(ROOT / "data" / dataset, encoding="utf-8-sig") as f:
         rows = list(csv.reader(f, delimiter=";"))[1:]
     with subprocess.Popen([WORKER, ROOT / "models"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
-        assert receive(p.stdout, b"R") == ""
+        if receive(p.stdout, b"R") == "giga":
+            beams = beams[:1]  # GigaAM has no beam to choose
         for num, group, expected, fragments, *_ in rows:
             data = b"".join(chunk.audio_int16_bytes for chunk in voice.synthesize(expected))
             pcm = subprocess.run(

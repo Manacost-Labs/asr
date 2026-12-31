@@ -89,6 +89,7 @@ class Reading:
 
 
 REASONS = {
+    "giga": "GigaAM работает на CPU и не использует CUDA.",
     "cpu-unavailable": "Драйвер NVIDIA или совместимая видеокарта не найдены.",
     "cpu-setup": "Не удалось запустить CUDA. Проверьте драйвер NVIDIA.",
     "cpu-parity": "Результат проверки CUDA отличается от CPU. Выбран CPU.",

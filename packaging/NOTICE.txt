@@ -1,6 +1,15 @@
 Manacost ASR - development preview
 https://github.com/Manacost-Labs/asr
 
+GigaAM v4 (SaluteDevices), ONNX export by Ilya Stupakov, MIT License
+https://github.com/salute-developers/GigaAM
+https://huggingface.co/istupakov/gigaam-v4-onnx
+ONNX Runtime (Microsoft Corporation), MIT License - https://github.com/microsoft/onnxruntime
+ort (pyke.io), MIT or Apache-2.0 - https://github.com/pykeio/ort
+See GIGAAM-ONNXRUNTIME-LICENSE.txt.
+Declined card names were built with pymorphy3 (MIT) and OpenCorpora dictionaries (CC BY-SA 3.0, https://opencorpora.org).
+The list of ordinary words was built with wordfreq (Apache-2.0, data CC BY-SA 4.0, https://github.com/rspeer/wordfreq).
+
 TinyASR (dkaraush, Telegram), including en-ru-uk.tzf
 https://github.com/dkaraush/tinyasr
 Apache License 2.0. Modified the context graph, tokenization and decoder to support the complete card list.

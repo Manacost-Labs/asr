@@ -86,7 +86,7 @@ class DictationEditingTests(unittest.TestCase):
                 self.assertEqual(polish(sample), sample)
 
     def test_catalogue_and_game_hints(self):
-        for source in (catalog.card_lines(), phrases(BG).decode()):
+        for source in (catalog.card_lines(), phrases(BG, forms=False).decode()):
             for line in source.splitlines():
                 sentence = f"Я выбрал {line.strip()} для следующего хода."
                 self.assertEqual(polish(clean_speech(sentence)), sentence)

@@ -128,7 +128,7 @@ class CardSpans(TestCase):
 
     def test_retrieval(self):
         # Exercise the actual catalogue without depending on the order of its ID rows.
-        hints = phrases(BG).decode().splitlines()
+        hints = phrases(BG, forms=False).decode().splitlines()
         self.assertIn("Бранн Бронзобород", hints)
         self.assertIn("\tПещерная гидра", hints)
         self.assertNotIn("\tМорской великан", hints)

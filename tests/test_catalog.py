@@ -24,6 +24,6 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(catalog.normalize("  Ёж  "), "еж")
 
     def test_weights(self):
-        items = phrases(FULL, "Бранн Бронзобород").decode().splitlines()
+        items = phrases(FULL, "Бранн Бронзобород", forms=False).decode().splitlines()
         for term in ["дайвить", "апать таверну", "Поля сражений", "Бранн Бронзобород", "\tБранн Бронзобород"]:
             self.assertIn(term, items)

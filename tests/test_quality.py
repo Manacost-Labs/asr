@@ -61,7 +61,7 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(phrases(PLAIN, "Манакост"), b"")
         full = phrases(FULL).decode().splitlines()
         self.assertIn("на муллигане", full)
-        self.assertNotIn("на муллигане", phrases(BG).decode().splitlines())
+        self.assertNotIn("на муллигане", phrases(BG, forms=False).decode().splitlines())
         self.assertIn("не апаем", full)
 
     def test_proper_names(self):

@@ -6,3 +6,6 @@ publish = false
 
 [dependencies]
 tinyasr = { path = "vendor/tinyasr" }
+# Newer API levels let the runtime move the model to an NPU or GPU by itself. On a Mac that costs
+# gigabytes of memory and seconds of loading, and the CPU is faster for this model.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native", "api-20"] }

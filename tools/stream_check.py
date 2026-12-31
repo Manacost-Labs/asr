@@ -1,5 +1,6 @@
 """Integration check for partial, file, abort and optional Metal protocols."""
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ from engine import FULL, ROOT, WORKER, Backend, phrases, receive
 from tools.smoke import frame
 
 
-def exercise(p, audio, spoken):
+def exercise(p, audio, spoken, engine):
     def send(code, data=b""):
         p.stdin.write(frame(code, data))
         p.stdin.flush()
@@ -18,7 +19,9 @@ def exercise(p, audio, spoken):
     device = receive(p.stdout, b"R") or "cpu"
     send(b"I")
     print("Device", device, receive(p.stdout, b"I"))
-    if sys.platform == "win32":
+    if engine == "giga":
+        assert device == "giga"
+    elif sys.platform == "win32":
         assert device in (
             "cuda",
             "cpu-unavailable",
@@ -70,13 +73,15 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         with wave.open(sys.argv[1]) as w:
             audio = w.readframes(w.getnframes())
-    with subprocess.Popen(
-        [WORKER, ROOT / "models", "--cuda" if sys.platform == "win32" else "--metal"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    ) as p:
-        exercise(p, audio, len(sys.argv) > 1)
-        assert p.wait(timeout=45) == 0
+    for engine in ("giga", "tiny"):
+        with subprocess.Popen(
+            [WORKER, ROOT / "models", "--cuda" if sys.platform == "win32" else "--metal"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            env=os.environ | {"MANACOST_ENGINE": engine},
+        ) as p:
+            exercise(p, audio, len(sys.argv) > 1, engine)
+            assert p.wait(timeout=45) == 0
 
     if len(sys.argv) > 1:
         from benchmark import Trial, compare

@@ -2,7 +2,7 @@ import io
 import unittest
 from array import array
 
-from engine import LIMIT, PROFILES, Capture, phrases, receive
+from engine import BG, FULL, LIMIT, PROFILES, Capture, phrases, receive
 from tools.smoke import frame
 
 
@@ -26,7 +26,7 @@ class DesktopTests(unittest.TestCase):
         self.device = self.mic.device
 
     def test_sizes(self):
-        self.assertEqual([len(phrases(p).splitlines()) for p in PROFILES], [14841, 3815, 64, 0, 0])
+        self.assertEqual([len(phrases(p, forms=False).splitlines()) for p in PROFILES], [14841, 3815, 64, 0, 0])
 
     def test_once(self):
         self.assertEqual(self.device.options["sample_rate"], 16000)
@@ -72,10 +72,26 @@ class DesktopTests(unittest.TestCase):
 
     def test_personal(self):
         _, full, basic, russian, none = list(PROFILES)
-        self.assertEqual(len(phrases(full, "дайвить\nАпать таверну\nМой термин").splitlines()), 3816)
+        self.assertEqual(len(phrases(full, "дайвить\nАпать таверну\nМой термин", forms=False).splitlines()), 3816)
         self.assertEqual(phrases(none, "Бранн"), b"")
         with self.assertRaises(ValueError):
             phrases(basic, "\n".join(f"карта {i}" for i in range(1001)))
+
+    def test_spoken_forms(self):
+        """GigaAM takes declined names. The tiers in front of them are part of the worker protocol."""
+        full, bg = (phrases(p, forms=True).decode().split("\n") for p in (FULL, BG))
+        self.assertGreater(len(full), 60000)
+        self.assertGreater(len(bg), 15000)
+        for hints in (full, bg):
+            self.assertIn("\tБранна Бронзоборода\t", ["\t" + h.lstrip("\t") for h in hints])
+            self.assertIn("не апаем", hints)
+        # Cards of the current game are marked, their short names are added.
+        self.assertGreater(sum(h.startswith("\t\t\t") for h in bg), 1000)
+        self.assertGreater(sum(h.startswith("\t\t\t") and " " not in h for h in bg), 300)
+        self.assertLess(max(len(h) - len(h.lstrip("\t")) for h in full), 5)
+        self.assertIn("\tМорского великана\t", ["\t" + h.lstrip("\t") for h in full])
+        self.assertLess(len("\n".join(full).encode()), 8 << 20)
+        self.assertEqual(phrases("Без подсказок", "Бранн", forms=True), b"")
 
     def test_bg_typography(self):
         from bg_text import format_bg
@@ -97,6 +113,10 @@ class DesktopTests(unittest.TestCase):
         ]:
             self.assertEqual(format_bg(line), line)
         self.assertEqual(format_bg("Опать таверну?"), "Апать таверну?")
+        self.assertEqual(format_bg("Беру карту и ролью дальше."), "Беру карту и роллю дальше.")
+        self.assertEqual(format_bg("Я ролью до пары."), "Я роллю до пары.")
+        for line in ["Он доволен своей ролью в команде.", "С этой ролью дальше не справиться."]:
+            self.assertEqual(format_bg(line), line)
 
     def test_upgrade_transcriptions(self):
         from bg_text import format_bg
