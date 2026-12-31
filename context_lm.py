@@ -529,7 +529,7 @@ def family_title(original):
 
 @lru_cache(maxsize=1)
 def clipped_titles():
-    """Only distinctive proper names whose *last* sound may have been clipped."""
+    """Only distinctive proper names with one final consonant or syllable clipped."""
     titles = {}
     for pos in title_index()[0].values():
         if pos < 0:
@@ -538,9 +538,9 @@ def clipped_titles():
         if not PROPER.fullmatch(name):
             continue
         ph = catalog.sound(name)
-        if len(ph) < 12 or ph[-1] in "аеиоу" or ph[-2] in "аеиоу":
+        if len(ph) < 12 or ph[-1] in "аеиоу":
             continue
-        code = shape(ph[:-1])
+        code = shape(ph[:-1].rstrip("аеиоу"))
         if code and len(code) >= 7:
             titles[code] = pos if code not in titles else -1
     return titles
@@ -575,10 +575,10 @@ def title_candidate(original, bg, scene, isolated):
     if not scene and (not PROPER.fullmatch(name) or len(ph) < 10):
         return None
     canonical = catalog.sound(name)
-    if clipped and (
-        ph[:4] != canonical[:4] or ph[-1] != canonical[-2] or catalog.near(ph, canonical[:-1], 1) > 1
-    ):
-        return None
+    if clipped:
+        prefix = canonical[:-1].rstrip("аеиоу")
+        if ph[:4] != prefix[:4] or ph[-1] != prefix[-1] or catalog.near(ph, prefix, 1) > 1:
+            return None
     if ph[:2] != canonical[:2] and not (
         named
         and scene

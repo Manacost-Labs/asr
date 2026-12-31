@@ -94,6 +94,8 @@ class CardSpans(TestCase):
             self.assertEqual(correct(raw + " на Полях сражений.", bg=True), want + " на Полях сражений.")
 
     def test_truncated_ending(self):
+        phrase = "Бранн Бранзобор это один из лучших выборов на Полях сражений."
+        self.assertEqual(correct(phrase, bg=True), phrase.replace("Бранзобор", "Бронзобород"))
         for raw, want in [
             ("Бранн Бранзобор", "Бранн Бронзобород"),
             ("Бранбронзобор", "Бранн Бронзобород"),
