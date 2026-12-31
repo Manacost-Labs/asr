@@ -144,34 +144,47 @@ def by_ear(query, category=None):
     return combined, len(extra)
 
 
+@lru_cache(maxsize=1)
+def _proper_groups():
+    # Keep only useful names. Never retain the full bilingual search index for dictation.
+    proper = re.compile(r"[А-ЯЁ][а-яё]{2,}(?:[ -][А-ЯЁ][а-яё]{2,}){1,2}")
+    candidates = {sound(name): name for name, *_ in rows() if proper.fullmatch(name)}
+    groups = defaultdict(set)
+    for name, _, _, group in rows():
+        key = sound(name)
+        if key in candidates:
+            if name != candidates[key] or len(key) < 8:
+                del candidates[key]
+            else:
+                groups[key].add(group)
+    return {key: (name, groups[key]) for key, name in candidates.items()}
+
+
 @lru_cache(maxsize=2)
 def proper_names(category=None):
-    result = {}
-    for key, values in sounds().items():
-        # A unique, multi-part proper name only. Don't substitute common single words.
-        if category and not any(row[-1] == category for row in values):
-            continue
-        names = {row[1] for row in values}
-        if len(names) != 1 or len(key) < 8:
-            continue
-        name = next(iter(names))
-        if re.fullmatch(r"[А-ЯЁ][а-яё]{2,}(?:[ -][А-ЯЁ][а-яё]{2,}){1,2}", name):
-            result[key] = name
-    return result
+    return {k: name for k, (name, groups) in _proper_groups().items() if not category or category in groups}
+
+
+def release_search():
+    sounds.cache_clear()
+    index.cache_clear()
 
 
 @lru_cache(maxsize=1)
 def literal_index():
-    """Index complete card titles, including ones unsuitable for fuzzy search."""
-    result = defaultdict(set)
-    for name, *_ in rows():
-        tokens = list(re.finditer(r"\w+", name))
+    """Store distinct lengths as small bit masks instead of thousands of Python sets."""
+    masks = {}
+    titles = set()
+    for title, *_ in rows():
+        if "–" in title or "’" in title:
+            titles.add(normalize(spoken(title).strip(".!?…")))
+        tokens = list(re.finditer(r"\w+", title))
         if tokens:
-            name = normalize(name[tokens[0].start() : tokens[-1].end()])
-            result[normalize(tokens[0][0])].add((len(tokens), name))
-    return {first: {n for n, _ in entries} for first, entries in result.items()}, {
-        title for entries in result.values() for _, title in entries
-    }
+            first = normalize(tokens[0][0])
+            masks[first] = masks.get(first, 0) | (1 << len(tokens))
+            titles.add(normalize(title[tokens[0].start() : tokens[-1].end()]))
+    lengths = {m: tuple(n for n in range(1, m.bit_length()) if m & (1 << n)) for m in set(masks.values())}
+    return {first: lengths[mask] for first, mask in masks.items()}, titles
 
 
 def literal_starts(text):

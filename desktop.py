@@ -35,7 +35,9 @@ from PySide6.QtWidgets import (
 import adaptive
 import catalog
 import context_lm
+import dictation_edit
 import native
+import punctuate
 from bg_text import format_bg, format_russian
 from context_review import ContextReview
 from controls import Review
@@ -182,7 +184,7 @@ class Window(QMainWindow):
         brand.addWidget(logo)
         title = box(None, False, 0, 1)
         title.addWidget(label("Manacost", "logo"))
-        title.addWidget(label("Voice   ·   0.11", "muted"))
+        title.addWidget(label("Voice   ·   0.12", "muted"))
         brand.addLayout(title, 1)
         left.addLayout(brand)
         left.addSpacing(24)
@@ -265,7 +267,7 @@ class Window(QMainWindow):
         self.bar.show_bar(self.show_bar.isChecked())
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
-        self.timer.start(35)
+        self.timer.start(100)
         self.escape = QShortcut(QKeySequence("Esc"), self)
         self.escape.activated.connect(self.cancel)
         self.find = QShortcut(QKeySequence.StandardKey.Find, self)
@@ -290,8 +292,6 @@ class Window(QMainWindow):
         self.check_shortcut.activated.connect(self.check_context)
         self.refresh_devices()
         self.set_phase("loading")
-        if self.context_mode.currentIndex() != 2 and context_lm.model():
-            context_lm.vocabulary()
         geometry = self.prefs.value("window_geometry")
         if geometry:
             self.restoreGeometry(geometry)
@@ -668,9 +668,9 @@ class Window(QMainWindow):
             self.import_audio(path)
 
     def make_catalog(self):
-        layout = self.page(
-            f"{pretty(len(catalog.rows()))} ID  ·  {pretty(len(catalog.card_lines().splitlines()))} русских названия  ·  База на устройстве"
-        )
+        layout = self.page()
+        self.catalog_summary = label("", "dim")
+        layout.addWidget(self.catalog_summary)
         line = box(None, True)
         self.query = SearchBox()
         self.query.setPlaceholderText("Название на русском или английском, ID")
@@ -812,6 +812,30 @@ class Window(QMainWindow):
             col.addWidget(card)
             return sub
 
+        self.autopunct = self.switch("punctuation", True)
+        description = entry(
+            "Умная пунктуация",
+            "Локальная модель добавляет запятые, точки и вопросительные знаки. Сравнить с оригиналом можно в редакторе.",
+            self.autopunct,
+        )
+        if not punctuate.model():
+            self.autopunct.setEnabled(False)
+            description.setText("Модель пунктуации недоступна. Проверьте файлы приложения.")
+        self.repairs = self.switch("repairs", True)
+        entry(
+            "Повторы и оговорки",
+            "Убирать случайные повторы и учитывать явные поправки вроде «на пятом, нет, на шестом ходу».",
+            self.repairs,
+            button("Пример", self.show_polish_example, None, "decide"),
+        )
+        self.economy = self.switch("economy", True)
+        self.economy.toggled.connect(self.update_economy)
+        self.update_economy()
+        entry(
+            "Экономия памяти",
+            "Выгружать движок после 2 минут простоя. Следующая запись начнётся сразу, результат может появиться позже.",
+            self.economy,
+        )
         self.clean = self.switch("clean_speech", True)
         entry(
             "Чистая речь",
@@ -1021,6 +1045,13 @@ class Window(QMainWindow):
         self.use_model.toggled.connect(self.refresh_rules)
         self.refresh_rules()
 
+    def show_polish_example(self):
+        self.navigate(5)
+        if not self.sandbox.text():
+            self.sandbox.setText("эээ я я думаю что надо апнуть таверну на пятом нет на шестом ходу")
+        self.sandbox.setFocus()
+        self.sandbox.selectAll()
+
     def try_example(self):
         text = self.sandbox.text().strip()
         profile = self.test_profile.currentText()
@@ -1222,6 +1253,10 @@ class Window(QMainWindow):
 
     def navigate(self, index):
         if index != 1:
+            if self.stack.currentIndex() == 1:
+                self.search_timer.stop()
+                self.cards.replace([])
+                catalog.release_search()
             self.pick = None
             self.use_card.hide()
         if hasattr(self, "note") and self.phase == "ready" and self.stack.currentIndex() != index:
@@ -1235,6 +1270,10 @@ class Window(QMainWindow):
             b.setChecked(i == index)
             b.setIcon(icon(GLYPHS[i], ACCENT if i == index else DIM))
         if index == 1:
+            if not self.catalog_summary.text():
+                self.catalog_summary.setText(
+                    f"{pretty(len(catalog.rows()))} ID  ·  {pretty(len(catalog.card_lines().splitlines()))} русских названия  ·  База на устройстве"
+                )
             self.search()
             self.query.setFocus()
         elif index == 3:
@@ -1652,6 +1691,8 @@ class Window(QMainWindow):
         if phase not in ("ready", "error") and self.focus_btn.isChecked():
             self.focus_btn.click()
         self.phase = phase
+        if hasattr(self, "timer"):
+            self.timer.setInterval(100 if phase in ("ready", "error") else 35)
         self.focus_btn.setEnabled(phase in ("ready", "error"))
         self.bar.set_phase(phase)
         live = phase == "recording"
@@ -1757,6 +1798,10 @@ class Window(QMainWindow):
     def select_beam(self):
         self.backend.send(b"V", bytes([8 if self.quality.currentIndex() == 1 else 4]))
 
+    def update_economy(self):
+        if hasattr(self.backend, "set_idle"):
+            self.backend.set_idle(120 if self.economy.isChecked() else None)
+
     def change_gpu(self, mode):
         if self.phase not in ("ready", "error"):
             return
@@ -1768,6 +1813,7 @@ class Window(QMainWindow):
         self.gpu_hint.setText("Загружаем движок…")
         self.backend.close()
         self.backend = backend_for(self.prefs)
+        self.update_economy()
         self.capture = Capture(self.backend.send)
 
     def test_mic(self):
@@ -1952,6 +1998,17 @@ class Window(QMainWindow):
             text = catalog.restore_names(text, "battlegrounds" if profile == BG else None)
         if profile != PLAIN and self.use_rules.isChecked():
             text = self.rules.apply(text, applied)
+        if profile != PLAIN:
+            protected = self.personal_text.splitlines()
+            if self.use_rules.isChecked():
+                protected.extend(b for a, b in self.rules.rows)
+            text = dictation_edit.polish(
+                text,
+                gaming=profile in (FULL, BG),
+                personal=protected,
+                punctuate=self.autopunct.isChecked(),
+                repairs=self.repairs.isChecked(),
+            )
         return text
 
     def result(self, text, file_seconds=None, processing_seconds=None):
@@ -2055,7 +2112,11 @@ class Window(QMainWindow):
             elif kind == "device_failed" and NVIDIA:
                 self.device_label.setText("  TinyASR  ·  CPU")
                 self.gpu_hint.setText("Ошибка CUDA. Движок перешёл на CPU. Для повтора переключите режим.")
-            elif kind == "ready":
+            elif kind == "sleep":
+                self.device_label.setText("  Движок спит")
+                self.device_label.setToolTip("Модель выгружена из памяти. Запустится при следующей диктовке.")
+            elif kind in ("ready", "resumed"):
+                self.device_label.setToolTip("")
                 self.device_label.setText(
                     "  " + {"cuda": "NVIDIA CUDA", "metal": "Metal + CPU"}.get(value, "TinyASR  ·  CPU")
                 )
@@ -2074,6 +2135,8 @@ class Window(QMainWindow):
                     self.gpu_hint.setText(
                         desc.get(value, f"Проверка {backend} не пройдена. Используется CPU.")
                     )
+                if kind == "resumed":
+                    continue
                 self.idle(
                     self.rules.error
                     or self.words_error

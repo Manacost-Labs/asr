@@ -494,6 +494,40 @@ def check():
         w.hotkey("toggle")
         assert w.phase == "recording" and not w.bar.isVisible()
         w.cancel()
+        # Final-only editing, in the same path used by the floating panel.
+        w.overlay.setChecked(True)
+        w.native.focus = 45
+        assert w.autopunct.isChecked() and w.repairs.isChecked() and w.economy.isChecked()
+        raw = "эээ я я думаю что надо апнуть таверну на пятом нет на шестом ходу"
+        polished = "Я думаю, что надо апнуть таверну на шестом ходу."
+        w.show_polish_example()
+        assert polished in w.sandbox_output.text()
+        w.navigate(0)
+        w.backend.events.put(("sleep", None))
+        w.poll()
+        assert w.phase == "ready" and "спит" in w.device_label.text()
+        w.hotkey("toggle")
+        w.backend.events.put(("resumed", ""))
+        w.poll()
+        assert w.phase == "recording" and w.target == 45
+        w.capture.device.chunks.send(array("h", [120] * 8000))
+        w.hotkey("toggle")
+        w.backend.events.get_nowait()
+        w.result(raw)
+        assert w.native.typed[-1] == (45, polished) and w.raw_text == raw
+        assert w.session[0][2] == polished and w.compare_btn.isVisible()
+        assert w.corrected(raw, PLAIN, []) == raw
+        w.autopunct.setChecked(False)
+        w.repairs.setChecked(False)
+        assert w.corrected("мы мы дома", w.active_profile, []) == "мы мы дома"
+        w.autopunct.setChecked(True)
+        w.repairs.setChecked(True)
+        w.set_phase("processing")
+        w.fix_names.setChecked(True)
+        w.result("я я думаю что Бармин Боб предлагает драконов")
+        assert "Бармен Боб" in w.editor.toPlainText() and w.review.edits
+        w.review.flip.click()
+        assert "Бармин Боб" in w.editor.toPlainText()
         w.shutdown()
         w.close()
 

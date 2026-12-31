@@ -125,6 +125,7 @@ class Backend:
         self.commands = queue.SimpleQueue()
         self.events = queue.SimpleQueue()
         self.process = None
+        self.idle_seconds = 120
         self.metal = metal
         self.cuda = cuda
         self.force_cuda = force_cuda
@@ -135,6 +136,9 @@ class Backend:
     def send(self, code, payload=b""):
         self.commands.put((code, payload))
 
+    def set_idle(self, seconds):
+        self.commands.put(("idle", seconds))
+
     def import_file(self, path, hints):
         self.stop_file.clear()
         self.send(b"D", (path, hints))
@@ -143,8 +147,9 @@ class Backend:
         self.closing.set()
         self.stop_file.set()
         self.send(b"Q")
-        if self.process is not None and self.process.poll() is None:
-            self.process.terminate()
+        process = self.process
+        if process is not None and process.poll() is None:
+            process.terminate()
 
     def run(self):
         try:
@@ -155,64 +160,99 @@ class Backend:
                 args.append("--cuda-test" if self.force_cuda else "--cuda")
             elif self.metal:
                 args.append("--metal")
-            with subprocess.Popen(
-                args,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            ) as p:
-                self.process = p
+            pending = None
+            while not self.closing.is_set():
+                self._serve(args, pending)
+                self.process = None
                 if self.closing.is_set():
-                    p.terminate()
                     return
-
-                def exchange(code, payload):
-                    write_frame(p.stdin, code, payload)
-                    if code in (b"B", b"E"):
-                        return receive(p.stdout, b"L")
-
-                try:
-                    device = receive(p.stdout, b"R")
-                    self.events.put(("ready", device))
-                    if self.cuda:
-                        write_frame(p.stdin, b"I")
-                        name = receive(p.stdout, b"I")
-                        if name:
-                            self.events.put(("adapter", name))
-                    while not self.closing.is_set():
-                        code, data = self.commands.get()
-                        if code == b"Q":
-                            break
-                        if code == b"D":
-                            path, hints = data
-                            event = transcribe_file(
-                                path,
-                                hints,
-                                self.stop_file,
-                                exchange,
-                                lambda progress: self.events.put(("file_progress", progress)),
-                            )
-                            self.events.put(event)
-                        elif code == b"P":
-                            # Never leave unsolicited results in the pipe. Tag every preview
-                            # so a cancelled utterance cannot overwrite the next one.
-                            write_frame(p.stdin, b"P")
-                            self.events.put(("preview", (data, receive(p.stdout, b"P"))))
-                        else:
-                            write_frame(p.stdin, code, data)
-                            if code == b"F":
-                                self.events.put(("text", receive(p.stdout, b"T")))
-                        if device == "cuda" and code in (b"F", b"D"):
-                            write_frame(p.stdin, b"G")
-                            if receive(p.stdout, b"G").split()[-1] == "1":
-                                device = "cpu"
-                                self.events.put(("device_failed", None))
-                finally:
-                    if p.poll() is None:
-                        p.terminate()
+                self.events.put(("sleep", None))
+                # Waiting here costs no worker memory. Preserve the first command
+                # and the FIFO order of audio arriving during a cold start.
+                while True:
+                    pending = self.commands.get()
+                    if pending[0] == b"Q":
+                        return
+                    if pending[0] != "idle":
+                        break
+                    self.idle_seconds = pending[1]
+                    if self.idle_seconds is None:
+                        break
         except Exception as exc:
-            self.events.put(("error", str(exc)))
+            if not self.closing.is_set():
+                self.events.put(("error", str(exc)))
+
+    def _serve(self, args, pending):
+        with subprocess.Popen(
+            args,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ) as p:
+            self.process = p
+            if self.closing.is_set():
+                p.terminate()
+                return
+
+            def exchange(code, payload):
+                write_frame(p.stdin, code, payload)
+                if code in (b"B", b"E"):
+                    return receive(p.stdout, b"L")
+
+            try:
+                device = receive(p.stdout, b"R")
+                self.events.put(("resumed" if pending else "ready", device))
+                if self.cuda:
+                    write_frame(p.stdin, b"I")
+                    name = receive(p.stdout, b"I")
+                    if name:
+                        self.events.put(("adapter", name))
+                recording = False
+                while not self.closing.is_set():
+                    try:
+                        code, data = pending or self.commands.get(
+                            timeout=None if recording else self.idle_seconds
+                        )
+                    except queue.Empty:
+                        return
+                    pending = None
+                    if code == "idle":
+                        self.idle_seconds = data
+                        continue
+                    if code == b"S":
+                        recording = True
+                    elif code in (b"F", b"X"):
+                        recording = False
+                    if code == b"Q":
+                        break
+                    if code == b"D":
+                        path, hints = data
+                        event = transcribe_file(
+                            path,
+                            hints,
+                            self.stop_file,
+                            exchange,
+                            lambda progress: self.events.put(("file_progress", progress)),
+                        )
+                        self.events.put(event)
+                    elif code == b"P":
+                        # Never leave unsolicited results in the pipe. Tag every preview
+                        # so a cancelled utterance cannot overwrite the next one.
+                        write_frame(p.stdin, b"P")
+                        self.events.put(("preview", (data, receive(p.stdout, b"P"))))
+                    else:
+                        write_frame(p.stdin, code, data)
+                        if code == b"F":
+                            self.events.put(("text", receive(p.stdout, b"T")))
+                    if device == "cuda" and code in (b"F", b"D"):
+                        write_frame(p.stdin, b"G")
+                        if receive(p.stdout, b"G").split()[-1] == "1":
+                            device = "cpu"
+                            self.events.put(("device_failed", None))
+            finally:
+                if p.poll() is None:
+                    p.terminate()
 
 
 class Capture:
@@ -277,7 +317,9 @@ def bundle_check():
     import miniaudio
 
     import context_lm
+    import dictation_edit
 
+    assert dictation_edit.polish("почему мы мы не апаем таверну") == "Почему мы не апаем таверну?"
     assert context_lm.model()
     assert context_lm.correct("Бармин Боб предлагает драконов.") == "Бармен Боб предлагает драконов."
     assert miniaudio.CaptureDevice

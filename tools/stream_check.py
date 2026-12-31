@@ -117,5 +117,17 @@ if __name__ == "__main__":
                         assert len(transcript.split()) >= 2
                     print("Long file", duration, "seconds,", count, "blocks", repr(transcript))
                     break
+            # Force idle eviction after file work and send all frames before
+            # the replacement worker is ready, as during a quick utterance.
+            backend.set_idle(0.1)
+            assert backend.events.get(timeout=30)[0] == "sleep"
+            assert backend.process is None
+            backend.send(b"V", bytes([4]))
+            backend.send(b"S", b"")
+            backend.send(b"A", bytes(16000))
+            backend.send(b"F")
+            assert backend.events.get(timeout=60)[0] == "resumed"
+            assert backend.events.get(timeout=60) == ("text", "")
+            print("Worker unloaded and resumed with buffered audio")
         finally:
             backend.close()
