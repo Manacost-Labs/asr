@@ -20,7 +20,7 @@ TIME = re.compile(
     r"(?:(?:на |в |во |к )?(?:понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье|"
     r"сегодня|завтра|послезавтра|выходные|(?:первом|втором|третьем|четвертом|пятом|шестом|седьмом|восьмом|девятом|десятом) ходу)"
     r"(?: (?:утром|вечером|днем|ночью))?)"
-    r"(?: (?:в|к|на) (?:час|два|три|четыре|пять|шесть|семь|восемь|девять|десять|одиннадцать|двенадцать|\d{1,2}(?::\d{2})?)"
+    r"(?: (?:в|к|на) (?:полдень|полночь|час|два|три|четыре|пять|шесть|семь|восемь|девять|десять|одиннадцать|двенадцать|\d{1,2}(?::\d{2})?)"
     r"(?: (?:часа|часов|утра|вечера|дня))?)?"
 )
 POSITION = {
@@ -50,6 +50,7 @@ TRIBES = set(
     "зверей драконов демонов пиратов элементалей нежить мурлоков механизмы мехов свинобразов наг наги зверя дракона демона пирата мурлока меха".split()
 )
 CLASSES = set("воина жреца чернокнижника охотника мага паладина шамана друида разбойника дк дх".split())
+BUILDS = {"за": CLASSES, "через": TRIBES, "в": TRIBES}
 IMPERATIVE = COMMANDS | set(
     "напиши отправь скинь позвони перенеси отмени запланируй покажи добавь убери открой закрой заморозь зафризи апни ролль".split()
 )
@@ -73,6 +74,26 @@ def model():
 
 
 def verb(w):
+    if w in {
+        "идти",
+        "найти",
+        "уйти",
+        "войти",
+        "зайти",
+        "дойти",
+        "выйти",
+        "прийти",
+        "пойти",
+        "перейти",
+        "подойти",
+        "отойти",
+        "пройти",
+        "учесть",
+        "сесть",
+        "прочесть",
+        "съесть",
+    }:
+        return "inf"
     if w in CONTRAST or w in STYLE:
         return ""
     if w in {"зафрижу", "апну", "ролльну", "возьму", "заберу", "поставлю", "сыграю", "куплю", "продам"}:
@@ -169,7 +190,7 @@ def features(kind, before, old, cue, new, lead, after):
     return f
 
 
-def reverse_order(words, span, card):
+def reverse_order(words, span, card, gaming):
     # Move complete actions, or move just the two objects under a shared verb.
     if words.count("слева") == words.count("справа") == words.count("а") == 1:
         pivot = words.index("а")
@@ -211,7 +232,13 @@ def reverse_order(words, span, card):
             return
         a += 1
     first, second = words[a], words[c]
-    if card(c, len(words)):
+    if gaming and second in BUILDS and len(words) - c == 2:
+        # Keep a shared predicate in place when reversing two builds or classes.
+        if verb(first):
+            a += 1
+        if b - a != 2 or words[a] != second or not {words[a + 1], words[c + 1]} <= BUILDS[second]:
+            return
+    elif card(c, len(words)):
         if first in COMMANDS or verb(first):
             a += 1
         if not card(a, b):
@@ -236,7 +263,7 @@ def proposals(line, tokens, left, right, marker, card_name):
         return features(kind, w[:a], w[a:left], marker, w[j:end], lead, w[end:])
 
     if w[right:] == ["наоборот"] and marker not in {"ой"}:
-        for a, new in reverse_order(w[:left], span, card):
+        for a, new in reverse_order(w[:left], span, card, bool(card_name)):
             yield a, n, new, data("swap", a, right, n)
         return
     i = right
@@ -247,7 +274,7 @@ def proposals(line, tokens, left, right, marker, card_name):
     if j >= n or w[j] in NEGATIONS:
         return
     if card_name and j + 1 < n and left >= 2 and w[left - 2] == w[j]:
-        group = {"за": CLASSES, "через": TRIBES, "в": TRIBES}.get(w[j], ())
+        group = BUILDS.get(w[j], ())
         if w[left - 1] in group and w[j + 1] in group and w[left - 1] != w[j + 1]:
             yield left - 2, n, span(j, n), data("build", left - 2, j, j + 2, lead)
             return

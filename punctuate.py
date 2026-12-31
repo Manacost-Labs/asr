@@ -184,7 +184,7 @@ def punctuation(line, protected):
                     continue
                 if (
                     i == 1
-                    and words[0] in {"ребят", "короче"}
+                    and words[0] in {"ребят", "короче", "походу"}
                     and b in {"сначала", "давай", "давайте", "мы", "я", "надо", "нам"}
                     and tokens[0].start() not in protected
                 ):
