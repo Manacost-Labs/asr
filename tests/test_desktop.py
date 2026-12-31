@@ -26,7 +26,7 @@ class DesktopTests(unittest.TestCase):
         self.device = self.mic.device
 
     def test_sizes(self):
-        self.assertEqual([len(phrases(p).splitlines()) for p in PROFILES], [14841, 508, 64, 0, 0])
+        self.assertEqual([len(phrases(p).splitlines()) for p in PROFILES], [14841, 3815, 64, 0, 0])
 
     def test_once(self):
         self.assertEqual(self.device.options["sample_rate"], 16000)
@@ -72,7 +72,7 @@ class DesktopTests(unittest.TestCase):
 
     def test_personal(self):
         _, full, basic, russian, none = list(PROFILES)
-        self.assertEqual(len(phrases(full, "дайвить\nАпать таверну\nМой термин").splitlines()), 509)
+        self.assertEqual(len(phrases(full, "дайвить\nАпать таверну\nМой термин").splitlines()), 3816)
         self.assertEqual(phrases(none, "Бранн"), b"")
         with self.assertRaises(ValueError):
             phrases(basic, "\n".join(f"карта {i}" for i in range(1001)))

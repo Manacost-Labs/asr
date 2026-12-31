@@ -188,6 +188,10 @@ FORMS = {
     "Аллерия Ветрокрылая": "карта",
     "Рагнарос": "рагнарос",
     "Кадгар": "карта",
+    "Король-лич": "карта",
+    "Мурлок-полководец": "карта",
+    "Пещерная гидра": "карта",
+    "Бродячий кот": "карта",
     "Малигос": "карта",
     "Зиллиакс": "карта",
     "Дрыжеглот": "карта",
@@ -223,10 +227,25 @@ FORMS = {
 }
 
 
+EXTRA_CASES = {
+    "Король-лич": ("Короля-лича", "Королю-личу", "Королём-личом", "Короле-личе"),
+    "Мурлок-полководец": (
+        "Мурлока-полководца",
+        "Мурлоку-полководцу",
+        "Мурлоком-полководцем",
+        "Мурлоке-полководце",
+    ),
+    "Пещерная гидра": ("Пещерную гидру", "Пещерной гидры", "Пещерной гидре", "Пещерной гидрой"),
+    "Бродячий кот": ("Бродячего кота", "Бродячему коту", "Бродячим котом", "Бродячем коте"),
+}
+
+
 def inflected(name):
     yield name
     # Decline just the curated entries. Preserve the player's choice of case.
-    if name.endswith("Ветрокрылая"):
+    if name in EXTRA_CASES:
+        yield from EXTRA_CASES[name]
+    elif name.endswith("Ветрокрылая"):
         first = name.split()[0][:-1]
         for x, y in (
             ("у", "ую"),
@@ -437,6 +456,114 @@ def spoken_name(text):
     return None
 
 
+# A compact second lookup for ASR word-boundary and unstressed-vowel errors.
+# Values reference existing catalogue rows. Collisions are deliberately unusable.
+TITLE = re.compile(r"[А-ЯЁа-яё]+(?:[ ’'-][А-ЯЁа-яё]+){1,4}")
+PROPER = re.compile(r"[А-ЯЁ][а-яё]+(?:[ -][А-ЯЁ][а-яё]+){1,3}")
+NAME_SPAN = re.compile(r"[а-яё]+(?:(?:[ ’'‑-]|,[ \t]+)[а-яё]+)*", re.I)
+CARD_SCENE = re.compile(
+    r"^(?:разыгра|поставь$|поставим$|выстав|скопир|продай$|покупаем$|поставил|купил|взял|берем$|беру$|ищем$|возьми|дайв|апаем|играю$|играем$|играешь$|бг$|хар[т]?стоун|таверн|раскоп|карт[уыае]|колод|лобби|триплет|боев|клич|хрип|мурлок|фриз|бафф|ролл|муллиган|предсмертн|заклинан|разыгр|удваива|провокац|синерги|батлграунд|дракон|сверхурон|сущест|комб[аыу]|легендарк|мет[аеуы]$)"
+)
+
+
+def shape(ph):
+    # Keep the ending to distinguish Бранн / Бранна / Бранну.
+    stem = catalog.REPEAT.sub(r"\1", VOWELS.sub("", ph))
+    if len(stem) < 4:
+        return None
+    return (stem + (":" + ph[-1] if ph[-1] in "аеиоу" else "")).encode("cp1251")
+
+
+@lru_cache(maxsize=1)
+def title_index():
+    rows = catalog.rows()
+    index = {}
+    forms = []
+    groups = set()
+    for pos, (name, _, _, group) in enumerate(rows):
+        if name in FORMS and group == "battlegrounds":
+            groups.add(name)
+        if not TITLE.fullmatch(name):
+            continue
+        ph = catalog.sound(name)
+        if not 7 <= len(ph) <= 44 or not (code := shape(ph)):
+            continue
+        prior = index.get(code)
+        if prior is not None:
+            if prior == -1 or rows[prior][0] != name:
+                index[code] = -1
+                continue
+            if group != "battlegrounds":
+                continue
+        index[code] = pos
+    for name in FORMS:
+        if not TITLE.fullmatch(name) or catalog.normalize(name) not in catalog.literal_index()[1]:
+            continue
+        for form in list(inflected(name))[1:]:
+            code = shape(catalog.sound(form))
+            if not code:
+                continue
+            if code in index:
+                index[code] = -1
+                continue
+            forms.append((form, name in groups))
+            index[code] = -1 - len(forms)
+    return index, forms
+
+
+def title_candidate(original, bg, scene, isolated):
+    if not (scene or isolated) or not 8 <= len(original) <= 56:
+        return None
+    ph = catalog.sound(original)
+    if len(ph) < 7 or not (code := shape(ph)):
+        return None
+    index, forms = title_index()
+    pos = index.get(code, -1)
+    if pos == -1:
+        return None
+    if pos < -1:
+        name, available = forms[-pos - 2]
+    else:
+        name, _, _, group = catalog.rows()[pos]
+        available = group == "battlegrounds"
+    if (bg and not available) or name == original:
+        return None
+    named = bool(PROPER.fullmatch(name)) or pos < -1 or name in FORMS
+    # Common noun phrases require evidence of a lost word boundary AND game context.
+    split = TOKEN.findall(original)
+    words = TOKEN.findall(name)
+    if not named and (not scene or len(words) == len(split)):
+        return None
+    if not scene and (
+        not PROPER.fullmatch(name) or len(ph) < 10 or len(split) > 1 and len(split) != len(words)
+    ):
+        return None
+    canonical = catalog.sound(name)
+    if ph[:2] != canonical[:2]:
+        return None
+    if len(code) < 5 or len(ph) < 8:
+        limit = 0
+    elif not named:
+        limit = int(len(ph) >= 11)
+    elif len(ph) >= 16:
+        limit = 3
+    elif len(ph) >= 12 or len(split) == 1 and len(ph) >= 9:
+        limit = 2
+    else:
+        limit = 1
+    if catalog.near(ph, canonical, limit) > limit:
+        return None
+    if "," in original and (
+        not named or original.count(",") != 1 or catalog.sound(split[0]) != catalog.sound(words[0])
+    ):
+        return None
+    if len(split) > 1 and min(len(split[0]), len(split[-1])) < 2:
+        return None
+    if not scene and len(split) > 1 and ph != canonical:
+        return None
+    return Entry(name, "карта", available)
+
+
 def names_for(original, bg, index, known, right=()):
     if catalog.normalize(original) in known:
         return []
@@ -509,44 +636,47 @@ def names_for(original, bg, index, known, right=()):
     return result
 
 
+NON_GAME = {
+    "досок",
+    "фрезой",
+    "станке",
+    "фрезер",
+    "детали",
+    "доски",
+    "педаль",
+    "клавишу",
+    "кнопку",
+    "человека",
+    "ребенка",
+    "сотрудника",
+    "клиента",
+    "пациента",
+    "рычаг",
+    "родителей",
+    "школе",
+    "уроке",
+    "экзамен",
+    "оценку",
+    "учеников",
+    "ученика",
+    "студента",
+    "учителя",
+    "концерт",
+    "адрес",
+    "билет",
+    "билеты",
+    "офисе",
+    "билета",
+}
+
+
 def decide(lm, candidates, left, right, original=""):
     context = left + right
     game = any(GAME.match(w) for w in context)
     action = any(STRONG_ACTION.match(w) for w in context)
     if not game and not action:
         return None
-    if any(
-        w
-        in {
-            "досок",
-            "фрезой",
-            "станке",
-            "фрезер",
-            "детали",
-            "доски",
-            "педаль",
-            "клавишу",
-            "кнопку",
-            "человека",
-            "ребенка",
-            "сотрудника",
-            "клиента",
-            "пациента",
-            "рычаг",
-            "родителей",
-            "школе",
-            "уроке",
-            "экзамен",
-            "оценку",
-            "учеников",
-            "ученика",
-            "студента",
-            "учителя",
-            "концерт",
-            "адрес",
-        }
-        for w in context
-    ):
+    if not NON_GAME.isdisjoint(context):
         return None
     scores = lm.predict(left, right)
     if scores["обычное"] > 0.65:
@@ -630,9 +760,13 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None, p
     for sentence in BOUNDARY.finditer(text):
         tokens = list(TOKEN.finditer(text, *sentence.span()))
         words = [m[0].casefold().replace("ё", "е") for m in tokens]
-        if len(tokens) < 2 or not any(
+        game_context = any(
             GAME.match(w) or STRONG_ACTION.match(w) or personal and w in personal.starts for w in words
-        ):
+        )
+        # A dictated card may be the entire utterance, or precede the game cue by > WINDOW words.
+        explicit = any(a.startswith("пол") and b.startswith("сражени") for a, b in zip(words, words[1:]))
+        context_positions = {k for k, w in enumerate(words) if CARD_SCENE.match(w)} if names else set()
+        if not (game_context or names and (context_positions or explicit or len(tokens) <= 4)):
             continue
         blocked = {i for i, t in enumerate(tokens) if t.start() in reserved}
         for i, tok in enumerate(tokens):
@@ -640,6 +774,9 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None, p
             if a < cursor or i in blocked:
                 continue
             custom = personal and words[i] in personal.starts
+            left_cue = explicit or bool(
+                context_positions and any(k in context_positions for k in range(max(0, i - 10), i))
+            )
             if not custom and (words[i] in LOCK or len(words[i]) < 2 and words[i] not in ("н", "к")):
                 continue
             for j in range(min(len(tokens), i + (7 if custom else 4)), i, -1):
@@ -647,7 +784,7 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None, p
                 if b - a > 80 or any(k in blocked for k in range(i, j)):
                     continue
                 original = text[a:b]
-                if not re.fullmatch(r"[а-яё]+(?:[ -][а-яё]+)*", original, re.I):
+                if not NAME_SPAN.fullmatch(original):
                     continue
                 while link and link.end() <= a:
                     link = next(links, None)
@@ -668,22 +805,62 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None, p
                     alias = aliases.get(" ".join(words[i:j])) if slang else None
                     if alias and bg and not alias.bg:
                         alias = None
-                    if any(t.start() in literal for t in tokens[i:j]):
-                        # Never change a valid part of a title. Allow a longer known name
-                        # only when every protected word would stay in its original position.
-                        exact = spoken_name(original) if names and not alias else None
-                        expected = TOKEN.findall(exact.text.casefold()) if exact else []
-                        if len(expected) != j - i or any(
-                            t.start() in literal and expected[k] != words[i + k]
-                            for k, t in enumerate(tokens[i:j])
+                    picked = None
+                    title_tokens = [k for k in range(i, j) if tokens[k].start() in literal]
+                    if names and not alias and not custom:
+                        scene = left_cue or bool(
+                            context_positions
+                            and any(k in context_positions for k in range(j, min(len(words), j + 10)))
+                        )
+                        isolated = (
+                            i == 0
+                            and j == len(tokens)
+                            and not text[:a].strip()
+                            and not text[b:].strip(" .!?…")
+                        )
+                        if (scene or isolated) and not (
+                            a and text[a - 1].isalnum() or b < len(text) and text[b].isalnum()
+                        ):
+                            picked = title_candidate(original, bg, scene, isolated)
+                    if title_tokens:
+                        if catalog.normalize(original) in catalog.literal_index()[1]:
+                            if not picked or catalog.normalize(original) != catalog.normalize(picked.text):
+                                continue
+                        # Keep a valid title intact, including words contained inside a longer span.
+                        exact = picked or (spoken_name(original) if names and not alias else None)
+                        expected = TOKEN.findall(catalog.normalize(exact.text)) if exact else []
+                        if len(expected) != j - i or any(expected[k - i] != words[k] for k in title_tokens):
+                            continue
+                        if picked and (
+                            i
+                            and tokens[i - 1].start() in literal
+                            or j < len(tokens)
+                            and tokens[j].start() in literal
+                        ):
+                            picked = None
+                    if picked:
+                        if not NON_GAME.isdisjoint(left + right):
+                            continue
+                        chosen = picked
+                    else:
+                        if (
+                            not game_context
+                            or len(tokens) < 2
+                            or "," in original
+                            or "'" in original
+                            or "’" in original
                         ):
                             continue
-                    candidates = (
-                        [alias] if alias else names_for(original, bg, index, known, right) if names else []
-                    )
-                    if not candidates:
-                        continue
-                    chosen = decide(lm, candidates, left, right, original)
+                        candidates = (
+                            [alias]
+                            if alias
+                            else names_for(original, bg, index, known, right)
+                            if names
+                            else []
+                        )
+                        if not candidates:
+                            continue
+                        chosen = decide(lm, candidates, left, right, original)
                     if not chosen:
                         continue
                     value = chosen.text

@@ -1,7 +1,7 @@
 """Modal microphone test. Capture and replay are isolated from dictation and paste."""
 
 import time
-from html import escape
+from html import escape, unescape
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QDialog, QPlainTextEdit, QProgressBar, QTextBrowser
@@ -12,12 +12,37 @@ from ui import Combo, box, button, icon, label, panel, tone
 
 EXAMPLES = {
     "Поля сражений": "На Полях сражений не будем апать таверну. Лучше собрать триплет, зафризить магазин и найти Бранна.",
+    "Бранн и Тит": "Бранн Бронзобород один из лучших выборов на Полях сражений. В таверне появился Тит Ривендер.",
+    "Карты БГ": "В таверне появились Пещерная гидра и Бродячий кот. Миллхаус Манашторм уже собрал триплет.",
     "Названия карт": "Сначала разыграем Бранна Бронзоборода. Сейчас нужен Тит Ривендер, а потом можно дайвить на шестой тир.",
     "Карты и сленг": "Бармен Боб предлагает драконов. Будем фризить эту пару в таверне. В крайнюю правую позицию поставим Тита Ривендера.",
     "Сложные имена": "Миллхаус Манашторм покупает существ в таверне. Разыграем Кел'Тузада и Йогг-Сарона. В колоде остался Зиллиакс.",
     "Обычная речь": "Сегодня вечером я закончу работу над статьёй, проверю заголовок и отправлю текст редактору. Не забудь про встречу.",
 }
+TARGETS = {
+    "Бранн и Тит": ("Бранн Бронзобород", "Тит Ривендер"),
+    "Карты БГ": ("Пещерная гидра", "Бродячий кот", "Миллхаус Манашторм"),
+    "Названия карт": ("Бранна Бронзоборода", "Тит Ривендер"),
+    "Сложные имена": ("Миллхаус Манашторм", "Кел'Тузада", "Йогг-Сарона", "Зиллиакс"),
+}
 LIMIT = 30 * 32000
+
+
+def card_report(example, reference, raw, edited):
+    targets = TARGETS.get(example)
+    if not targets or reference != EXAMPLES[example]:
+        return ""
+
+    def misses(value):
+        line = " " + " ".join(words(value)) + " "
+        return [name for name in targets if " " + " ".join(words(name)) + " " not in line]
+
+    missing = misses(edited)
+    count = len(targets)
+    result = f"Имена карт   {count - len(misses(raw))} из {count} до правок  →  {count - len(missing)} из {count} после"
+    if missing:
+        result += "   ·   Проверьте «" + "», «".join(missing) + "»"
+    return result
 
 
 class MicTest(QDialog):
@@ -329,6 +354,9 @@ class MicTest(QDialog):
                 personal = sum(e.kind == "Личное" for e in changes)
                 if personal:
                     measures += f"   ·   Из личной модели {personal}"
+            cards = card_report(self.example.currentText(), reference, r.raw, edited)
+            if cards:
+                measures += "<br>" + escape(cards)
             diff = "   ·   ".join(score.differences) or "Совпадение по всем словам"
             text = edited or "Речь не обнаружена"
             color = tone("warn") if score.differences else tone("accent")
@@ -338,7 +366,7 @@ class MicTest(QDialog):
             lines.extend(
                 [
                     header,
-                    measures.replace("<br>", "\n"),
+                    unescape(measures.replace("<br>", "\n")),
                     "Распознано — " + r.raw,
                     "После правок — " + text,
                     diff,

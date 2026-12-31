@@ -58,6 +58,8 @@ def phrases(profile, personal="", learned=()):
     for word in learned:
         merged[word.casefold()] = word
     data = "\n".join(merged.values()).encode("utf-8")
+    if profile == BG:
+        return all_hints(data, "battlegrounds")
     return all_hints(data) if profile == FULL else data
 
 
@@ -325,6 +327,10 @@ def bundle_check():
         == "Сначала апаем таверну, потом роллим."
     )
     assert context_lm.model()
+    assert (
+        context_lm.correct("Бранбронзебрат на Полях сражений.", bg=True)
+        == "Бранн Бронзобород на Полях сражений."
+    )
     assert context_lm.correct("Бармин Боб предлагает драконов.") == "Бармен Боб предлагает драконов."
     assert miniaudio.CaptureDevice
     hints = phrases(next(iter(PROFILES)))

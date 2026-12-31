@@ -540,6 +540,24 @@ def check():
         w.repairs.setChecked(True)
         w.set_phase("processing")
         w.fix_names.setChecked(True)
+        raw_card = "Бранбронзебрат один из лучших выборов на Полях сражений."
+        expected_card = raw_card.replace("Бранбронзебрат", "Бранн Бронзобород")
+        w.target = 45
+        w.result(raw_card)
+        assert w.native.typed[-1] == (45, expected_card) and w.raw_text == raw_card
+        assert w.session[0][2] == expected_card and w.review.edits
+        w.review.flip.click()
+        assert w.editor.toPlainText() == raw_card
+        trial = MicTest(w, False)
+        trial.example.setCurrentText("Бранн и Тит")
+        trial.signal = "Тест"
+        trial.results = [Reading("CPU", raw_card + " В таверне появился Тит Ривендер.", 1, 6, 0, 0)]
+        trial.render()
+        assert "1 из 2 до правок" in trial.report and "2 из 2 после" in trial.report, trial.report
+        trial.sample.setPlainText("Мой текст")
+        assert "Имена карт" not in trial.report
+        trial.close()
+        w.set_phase("processing")
         w.result("я я думаю что Бармин Боб предлагает драконов")
         assert "Бармен Боб" in w.editor.toPlainText() and w.review.edits
         w.review.flip.click()

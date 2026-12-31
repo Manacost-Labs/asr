@@ -11,13 +11,13 @@ from piper import PiperVoice
 import catalog
 import context_lm
 from bg_text import format_bg, format_russian
-from engine import FULL, ROOT, WORKER, phrases, receive, write_frame
+from engine import BG, FULL, ROOT, WORKER, phrases, receive, write_frame
 from tools.check_bg import distance, found, tokens
 
 
-def evaluate(dataset, beams):
+def evaluate(dataset, beams, profile=FULL):
     voice = PiperVoice.load("ru_RU-irina-medium.onnx")
-    hints = phrases(FULL)
+    hints = phrases(profile)
     totals = {}
     latency = []
     assert context_lm.model()
@@ -61,9 +61,11 @@ def evaluate(dataset, beams):
                     write_frame(p.stdin, b"A", pcm[i : i + 1280])
                 write_frame(p.stdin, b"F")
                 raw = receive(p.stdout, b"T")
-                prior = catalog.restore_names(format_bg(format_russian(raw)))
+                prior = catalog.restore_names(
+                    format_bg(format_russian(raw)), "battlegrounds" if profile == BG else None
+                )
                 start = time.perf_counter_ns()
-                fixed = context_lm.correct(prior)
+                fixed = context_lm.correct(prior, bg=profile == BG)
                 latency.append((time.perf_counter_ns() - start) / 1e6)
                 if fixed != prior:
                     print("Context delta", dataset, num, beam, repr(prior), repr(fixed))
@@ -112,3 +114,4 @@ if __name__ == "__main__":
     evaluate("eval_ru_08.csv", (4,))
     evaluate("eval_ru_09.csv", (4,))
     evaluate("holdout_ru_09.csv", (4,))
+    evaluate("card_audio_ru_14.csv", (4,), BG)

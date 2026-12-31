@@ -184,7 +184,7 @@ class Window(QMainWindow):
         brand.addWidget(logo)
         title = box(None, False, 0, 1)
         title.addWidget(label("Manacost", "logo"))
-        title.addWidget(label("Voice   ·   0.13", "muted"))
+        title.addWidget(label("Voice   ·   0.14", "muted"))
         brand.addLayout(title, 1)
         left.addLayout(brand)
         left.addSpacing(24)
@@ -900,7 +900,7 @@ class Window(QMainWindow):
         self.fix_names = self.switch("names", True)
         entry(
             "Названия карт",
-            "Исправлять составные имена в профилях «Весь Hearthstone» и «Поля сражений».",
+            "Распознавать составные имена. Для слитных названий выберите «Контекст · Авто» в игровом профиле.",
             self.fix_names,
         )
         entry(

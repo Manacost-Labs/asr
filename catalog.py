@@ -53,14 +53,16 @@ def search(query="", category=None):
     return matches
 
 
-@lru_cache(maxsize=1)
-def card_lines():
+@lru_cache(maxsize=2)
+def card_lines(category=None):
     # A leading tab selects the lower, capped weight in our TinyASR patch.
-    return "\n".join("\t" + s for s in dict.fromkeys(spoken(r[0]) for r in rows()))
+    return "\n".join(
+        "\t" + s for s in dict.fromkeys(spoken(r[0]) for r in rows() if not category or r[3] == category)
+    )
 
 
-def all_hints(core):
-    return (core + b"\n" if core else b"") + card_lines().encode()
+def all_hints(core, category=None):
+    return (core + b"\n" if core else b"") + card_lines(category).encode()
 
 
 # Approximate Russian pronunciation. Collapse spelling variants, not every vowel:
