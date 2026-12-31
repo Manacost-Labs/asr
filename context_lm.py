@@ -513,9 +513,25 @@ def title_index():
     return index, forms
 
 
+# ASR can collapse the two consecutive /bran/ syllables to one. Do not
+# expand the actual surname Бронзобород, which can refer to several characters.
+COLLAPSED_BRANN = re.compile(r"[бп]ранн?[ -]?з[аое][ -]?б[оа]?р[оа][тд]", re.I)
+SPLIT_MAGNI = re.compile(r"магний?[ -]б[р]?[оа]н[ -]?з[аое][ -]?б[оа]?р[оа][тд]", re.I)
+
+
+def family_title(original):
+    if COLLAPSED_BRANN.fullmatch(original):
+        return Entry("Бранн Бронзобород", "бранн", True)
+    if SPLIT_MAGNI.fullmatch(original):
+        return Entry("Магни Бронзобород", "карта", True)
+    return None
+
+
 def title_candidate(original, bg, scene, isolated):
     if not (scene or isolated) or not 8 <= len(original) <= 56:
         return None
+    if scene and (family := family_title(original)):
+        return family
     ph = catalog.sound(original)
     if len(ph) < 7 or not (code := shape(ph)):
         return None
@@ -539,7 +555,14 @@ def title_candidate(original, bg, scene, isolated):
     if not scene and (not PROPER.fullmatch(name) or len(ph) < 10):
         return None
     canonical = catalog.sound(name)
-    if ph[:2] != canonical[:2]:
+    if ph[:2] != canonical[:2] and not (
+        named
+        and scene
+        and len(code) >= 8
+        and ph[0] == canonical[0]
+        and ph[1] in "еи"
+        and canonical[1] in "еи"
+    ):
         return None
     if len(code) < 5 or len(ph) < 8:
         limit = 0
@@ -794,8 +817,15 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None, p
                 value = personal.predict(original, left, right, bg) if custom else None
                 kind = "Личное"
                 if not value:
-                    if j - i > 4 or any(w in LOCK for w in words[i:j]):
+                    if j - i > 4:
                         continue
+                    # ASR may split -забород into a preposition and a noun.
+                    # Only allow «за» inside an identified complete family name.
+                    split_family = False
+                    if any(w in LOCK for w in words[i:j]):
+                        if not (names and "за" in words[i:j] and family_title(original)):
+                            continue
+                        split_family = True
                     if any(w in ("к", "н") for w in words[i:j]) and not (
                         j == i + 2
                         and words[i] in ("к", "н")
@@ -839,6 +869,13 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None, p
                         )
                     ):
                         title_tokens = []
+                    if (
+                        picked
+                        and picked.label == "бранн"
+                        and left
+                        and left[-1].startswith(("магн", "мойр", "бран", "пран"))
+                    ):
+                        continue
                     if title_tokens:
                         if catalog.normalize(original) in catalog.literal_index()[1]:
                             if not picked or catalog.normalize(original) != catalog.normalize(picked.text):
@@ -855,6 +892,8 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None, p
                             and tokens[j].start() in literal
                         ):
                             picked = None
+                    if split_family and not picked:
+                        continue
                     if picked:
                         if not NON_GAME.isdisjoint(left + right):
                             continue
