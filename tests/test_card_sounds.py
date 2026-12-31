@@ -93,6 +93,17 @@ class CardSpans(TestCase):
         ):
             self.assertEqual(correct(raw + " на Полях сражений.", bg=True), want + " на Полях сражений.")
 
+    def test_truncated_ending(self):
+        for raw, want in [
+            ("Бранн Бранзобор", "Бранн Бронзобород"),
+            ("Бранбронзобор", "Бранн Бронзобород"),
+            ("Бранн Бронзожабр", "Бранн Бронзожабр"),
+            ("Мелефисент монаштером", "Миллифисент Манашторм"),
+            ("Миллифисент Мехашторм", "Миллифисент Мехашторм"),
+        ]:
+            with self.subTest(raw=raw):
+                self.assertEqual(correct(raw + " на Полях сражений."), want + " на Полях сражений.")
+
     def test_abstain(self):
         for example in (
             "Бранбронзебрат купил билет на концерт.",

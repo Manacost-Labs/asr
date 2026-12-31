@@ -527,6 +527,25 @@ def family_title(original):
     return None
 
 
+@lru_cache(maxsize=1)
+def clipped_titles():
+    """Only distinctive proper names whose *last* sound may have been clipped."""
+    titles = {}
+    for pos in title_index()[0].values():
+        if pos < 0:
+            continue
+        name = catalog.rows()[pos][0]
+        if not PROPER.fullmatch(name):
+            continue
+        ph = catalog.sound(name)
+        if len(ph) < 12 or ph[-1] in "аеиоу" or ph[-2] in "аеиоу":
+            continue
+        code = shape(ph[:-1])
+        if code and len(code) >= 7:
+            titles[code] = pos if code not in titles else -1
+    return titles
+
+
 def title_candidate(original, bg, scene, isolated):
     if not (scene or isolated) or not 8 <= len(original) <= 56:
         return None
@@ -536,7 +555,8 @@ def title_candidate(original, bg, scene, isolated):
     if len(ph) < 7 or not (code := shape(ph)):
         return None
     index, forms = title_index()
-    pos = index.get(code, -1)
+    clipped = scene and len(ph) >= 11 and len(code) >= 7 and code not in index and ph[-1] not in "аеиоу"
+    pos = clipped_titles().get(code, -1) if clipped else index.get(code, -1)
     if pos == -1:
         return None
     if pos < -1:
@@ -555,6 +575,10 @@ def title_candidate(original, bg, scene, isolated):
     if not scene and (not PROPER.fullmatch(name) or len(ph) < 10):
         return None
     canonical = catalog.sound(name)
+    if clipped and (
+        ph[:4] != canonical[:4] or ph[-1] != canonical[-2] or catalog.near(ph, canonical[:-1], 1) > 1
+    ):
+        return None
     if ph[:2] != canonical[:2] and not (
         named
         and scene
@@ -568,6 +592,8 @@ def title_candidate(original, bg, scene, isolated):
         limit = 0
     elif not named:
         limit = int(len(ph) >= 11)
+    elif len(ph) >= 18 and scene and len(code) >= 11:
+        limit = 4
     elif len(ph) >= 16:
         limit = 3
     elif len(ph) >= 12 or len(split) == 1 and len(ph) >= 9:
