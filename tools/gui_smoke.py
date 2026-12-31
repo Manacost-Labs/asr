@@ -1,6 +1,8 @@
 """Simulate recording and external focus. No live microphone, OS keystrokes or persistent settings."""
 
+import os
 import queue
+import sys
 import tempfile
 import threading
 import time
@@ -9,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtGui import QFontInfo, QWheelEvent
 from PySide6.QtTest import QTest
 
 from benchmark import Reading
@@ -65,6 +67,9 @@ class Desktop:
 
 
 def check():
+    if sys.platform == "win32":
+        # The offscreen platform finds no fonts by itself and draws wide boxes instead of letters.
+        os.environ.setdefault("QT_QPA_FONTDIR", str(Path(os.environ["SystemRoot"], "Fonts")))
     app = application()
     with (
         tempfile.TemporaryDirectory() as folder,
@@ -571,7 +576,8 @@ def check():
         app.processEvents()
         assert not w.nav[3].text() and w.nav[3].accessibleName() == "История"
         assert w.nav[3].toolTip().startswith("История  ·  ")
-        assert w.rail.width() + w.stack.widget(0).minimumSizeHint().width() <= w.width()
+        needed = w.rail.width() + w.stack.widget(0).minimumSizeHint().width()
+        assert needed <= w.width(), (needed, w.width(), QFontInfo(app.font()).family())
         w.resize(1140, 790)
         app.processEvents()
         assert w.nav[3].text().strip() == "История" and w.brand_text.isVisible()
