@@ -1,13 +1,33 @@
 """Install a pinned working copy, with no changes to any external repository."""
 import gzip
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 REV = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84"
 PATCH = ROOT / "tools/tinyasr_catalog.patch"
+GIGA = "gigaam-v4-ctc.int8.onnx"
+GIGA_URL = "https://huggingface.co/istupakov/gigaam-v4-onnx/resolve/8dc5855a691fb7f77081a46bf74c33980647c137/v4_ctc.int8.onnx"
+GIGA_SHA256 = "5e186aac1fdd2e3a0e6e94a7f80d3ba827b1c28f3a4a68d7aad96f0cf6a1fef9"
+
+
+def gigaam(models):
+    model = models / GIGA
+    if model.exists():
+        return
+    with tempfile.TemporaryDirectory(dir=models) as tmp:
+        output = Path(tmp) / GIGA
+        print("Downloading GigaAM, 250 MB...", flush=True)
+        with urllib.request.urlopen(GIGA_URL, timeout=60) as src, output.open("wb") as dest:
+            shutil.copyfileobj(src, dest, 1 << 20)
+        with output.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != GIGA_SHA256:
+                raise SystemExit("The GigaAM download is damaged or was replaced.")
+        output.rename(model)
 
 
 def prepare():
@@ -64,7 +84,8 @@ def prepare():
                 with gzip.open(target / "models" / (name + ".gz"), "rb") as src, output.open("wb") as dest:
                     shutil.copyfileobj(src, dest)
                 output.rename(model)
-    print("TinyASR and Silero VAD ready.")
+    gigaam(models)
+    print("GigaAM, TinyASR and Silero VAD ready.")
 
 
 if __name__ == "__main__":

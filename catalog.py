@@ -61,6 +61,16 @@ def card_lines(category=None):
     )
 
 
+@lru_cache(maxsize=2)
+def spoken_forms(category=None):
+    """Names in every case and player slang. Leading tabs select the tier, see src/spot.rs."""
+    with gzip.open(ROOT / "data/forms.json.gz", "rt", encoding="utf-8") as f:
+        items = json.load(f)
+    bit = 1 if category == "battlegrounds" else 3
+    tier = ("\t", "\t\t", "")
+    return "\n".join(tier[kind] + form + "\t" * declined for form, mask, kind, declined in items if mask & bit)
+
+
 def all_hints(core, category=None):
     return (core + b"\n" if core else b"") + card_lines(category).encode()
 

@@ -16,7 +16,7 @@ def frame(cmd, payload=b""):
     return struct.pack("<cI", cmd, len(payload)) + payload
 
 
-def main():
+def main(engine):
     audio = bytes(32000)
     if len(sys.argv) > 1:
         with wave.open(sys.argv[1]) as w:
@@ -35,10 +35,16 @@ def main():
         seq += frame(b"S", "\n".join(hints[:size]).encode()) + frame(b"?") + samples + frame(b"F")
     seq += frame(b"Q")
     out = subprocess.run(
-        [worker, ROOT / "models"], input=seq, stdout=subprocess.PIPE, timeout=90, check=True
+        [worker, ROOT / "models"],
+        input=seq,
+        stdout=subprocess.PIPE,
+        timeout=90,
+        check=True,
+        env=os.environ | {"MANACOST_ENGINE": engine},
     ).stdout
-    assert out[:5] == frame(b"R"), out[:50]
-    out = out[5:]
+    status = b"" if engine == "tiny" else b"giga"
+    assert out.startswith(frame(b"R", status)), out[:50]
+    out = out[5 + len(status) :]
     for size in profiles:
         op, n, accepted = struct.unpack_from("<cII", out)
         print("Graph", accepted, "/", size)
@@ -59,4 +65,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    for name in ("giga", "tiny"):
+        print("Engine", name)
+        main(name)

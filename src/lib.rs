@@ -10,6 +10,9 @@ mod graph;
 mod validate;
 #[cfg(all(target_os="macos",target_arch="aarch64"))]
 mod gpu;
+pub mod giga;
+pub mod live;
+pub mod spot;
 use tinyasr::{Event, Models, Options, Session, Word};
 
 pub const MAX_BYTES: usize = 120 * 16_000 * 2;

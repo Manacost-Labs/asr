@@ -11,11 +11,12 @@ import threading
 import time
 from pathlib import Path
 
-from catalog import all_hints
+from catalog import all_hints, spoken_forms
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 PROGRAM = "voice.exe" if os.name == "nt" else "voice"
 WORKER = ROOT / PROGRAM if getattr(sys, "frozen", False) else ROOT / "target/release" / PROGRAM
+GIGA = ROOT / "models/gigaam-v4-ctc.int8.onnx"
 FULL = "Весь Hearthstone"
 PLAIN = "Без подсказок"
 RUSSIAN = "Русская речь"
@@ -46,7 +47,8 @@ def terms(text):
     return result
 
 
-def phrases(profile, personal="", learned=()):
+def phrases(profile, personal="", learned=(), forms=None):
+    """Hints for the worker. GigaAM also takes declined card names, TinyASR has no room for them."""
     name = PROFILES[profile]
     if name is None:
         return b""
@@ -58,9 +60,12 @@ def phrases(profile, personal="", learned=()):
     for word in learned:
         merged[word.casefold()] = word
     data = "\n".join(merged.values()).encode("utf-8")
-    if profile == BG:
-        return all_hints(data, "battlegrounds")
-    return all_hints(data) if profile == FULL else data
+    if profile not in (BG, FULL):
+        return data
+    category = "battlegrounds" if profile == BG else None
+    if GIGA.is_file() if forms is None else forms:
+        return data + b"\n" + spoken_forms(category).encode()
+    return all_hints(data, category)
 
 
 def receive(pipe, expected):
@@ -345,5 +350,5 @@ def bundle_check():
     data = subprocess.run(
         [WORKER, ROOT / "models"], input=wire, stdout=subprocess.PIPE, timeout=60, check=True
     ).stdout
-    if data != b"R" + bytes(4) + b"T" + bytes(4):
+    if data != struct.pack("<cI", b"R", 4) + b"giga" + b"T" + bytes(4):
         raise RuntimeError("Bundled engine failed to recognize silence")

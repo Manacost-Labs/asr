@@ -201,7 +201,9 @@ class Window(QMainWindow):
         self.phase = "loading"
         self.preview_token = 0
         self.next_preview = 0
+        self.preview_sent = 0.0
         self.awaiting_preview = False
+        self.giga = False
         self.discard = False
         self.key = None
         self.target = None
@@ -1002,6 +1004,7 @@ class Window(QMainWindow):
             "Добавляет запятые, точки и вопросительные знаки. Исходный текст доступен в «Сравнить».",
             self.autopunct,
         )
+        self.punct_note = description
         if not punctuate.model():
             self.autopunct.setEnabled(False)
             description.setText("Модель пунктуации недоступна. Проверьте файлы приложения.")
@@ -2081,6 +2084,8 @@ class Window(QMainWindow):
         self.reload_btn.setEnabled(self.scan is None and (ready or phase == "error"))
         for w in self.switch_labels:
             w.setEnabled(ready or phase == "error")
+        if self.giga:
+            self.quality.setEnabled(False)
         self.update_slang()
 
     def show_hint(self):
@@ -2428,7 +2433,8 @@ class Window(QMainWindow):
                 text,
                 gaming=profile in (FULL, BG),
                 personal=protected,
-                punctuate=self.autopunct.isChecked(),
+                # The old punctuation model only spoils the marks GigaAM has heard.
+                punctuate=self.autopunct.isChecked() and not self.giga,
                 repairs=self.repairs.isChecked(),
                 meaning=self.meaning.isChecked(),
             )
@@ -2550,6 +2556,9 @@ class Window(QMainWindow):
                 token, text = value
                 if token == self.preview_token:
                     self.awaiting_preview = False
+                    # A slow draft must not take the processor from the game: rest twice as long.
+                    pause = int(64000 * (time.monotonic() - self.preview_sent))
+                    self.next_preview = max(self.next_preview, self.capture.size + pause)
                     if self.phase == "recording" and self.show_preview.isChecked():
                         self.show_draft(text)
             elif kind.startswith("file_"):
@@ -2564,12 +2573,18 @@ class Window(QMainWindow):
                 self.device_label.setText(" Движок спит")
                 self.device_label.setToolTip("Модель выгружена из памяти. Запустится при следующей диктовке.")
             elif kind in ("ready", "resumed"):
+                self.giga = value == "giga"
+                if self.giga:
+                    self.quality.setToolTip("GigaAM всегда работает в полном режиме. Выбор нужен запасному движку TinyASR.")
+                    self.autopunct.setEnabled(False)
+                    self.punct_note.setText("GigaAM сам ставит знаки препинания. Эта модель нужна запасному движку TinyASR.")
                 self.device_label.setToolTip("Движок распознавания. Открыть настройки")
                 self.device_label.setText(" Движок · " + {"cuda": "CUDA", "metal": "Metal"}.get(value, "CPU"))
                 if APPLE_GPU or NVIDIA:
                     backend = "CUDA" if NVIDIA else "Metal"
                     desc = {
                         "": "Используется CPU. Сравнить скорость можно в разделе «Тест микрофона».",
+                        "giga": "GigaAM быстро работает на CPU. Видеокарта нужна только запасному движку TinyASR.",
                         "cpu-model": "Эта модель не поддерживает CUDA. Используется CPU.",
                         "cuda": "Энкодер и нейросетевые слои декодера работают на NVIDIA. Черновики и поиск по словарю — на CPU.",
                         "metal": "Проверка пройдена. Metal включён для длинных фрагментов.",
@@ -2608,6 +2623,7 @@ class Window(QMainWindow):
             ):
                 self.backend.send(b"P", self.preview_token)
                 self.awaiting_preview = True
+                self.preview_sent = time.monotonic()
                 self.next_preview = self.capture.size + 10240
             duration = self.capture.size / 32000
             self.show_time(stamp(duration))
