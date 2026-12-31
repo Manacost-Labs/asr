@@ -62,6 +62,7 @@ from ui import (
     ACCENT,
     DIM,
     Combo,
+    SearchBox,
     Switch,
     Table,
     Wave,
@@ -212,7 +213,7 @@ class Window(QMainWindow):
         brand.addWidget(logo)
         title = box(None, False, 0, 1)
         title.addWidget(label("Manacost", "logo"))
-        title.addWidget(label("Voice  /  0.9", "muted"))
+        title.addWidget(label("Voice   ·   0.10", "muted"))
         brand.addLayout(title, 1)
         left.addLayout(brand)
         left.addSpacing(24)
@@ -303,7 +304,7 @@ class Window(QMainWindow):
         self.escape = QShortcut(QKeySequence("Esc"), self)
         self.escape.activated.connect(self.cancel)
         self.find = QShortcut(QKeySequence.StandardKey.Find, self)
-        self.find.activated.connect(self.find_card)
+        self.find.activated.connect(self.focus_search)
         self.save_shortcut = QShortcut(QKeySequence.StandardKey.Save, self)
         self.save_shortcut.activated.connect(
             lambda: (
@@ -388,7 +389,7 @@ class Window(QMainWindow):
     def make_voice(self):
         layout = self.page()
         layout.setSpacing(17)
-        deck = panel()
+        self.deck = deck = panel("deck")
         outer = box(deck, False, 1, 0)
         self.wave = Signal()
         body = box(self.wave, False, 0, 6)
@@ -416,7 +417,7 @@ class Window(QMainWindow):
         self.clock.setMinimumWidth(78)
         self.clock.setAlignment(Qt.AlignCenter)
         shortcut.addWidget(self.clock)
-        self.abort = button(" Отмена", self.cancel, "close", "flat", DIM)
+        self.abort = button(" Отмена", self.cancel, "close", "flat", "#ffffff")
         shortcut.addWidget(self.abort)
         shortcut.addStretch()
         body.addLayout(shortcut)
@@ -424,7 +425,7 @@ class Window(QMainWindow):
         outer.addWidget(self.wave, 1)
         outer.addWidget(panel("divider"))
         inputs = box(None, True, 0, 8)
-        inputs.setContentsMargins(12, 9, 12, 9)
+        inputs.setContentsMargins(12, 4, 12, 4)
         self.devices = Combo()
         self.devices.setMinimumContentsLength(8)
         self.devices.setSizeAdjustPolicy(Combo.AdjustToMinimumContentsLengthWithIcon)
@@ -439,7 +440,7 @@ class Window(QMainWindow):
         for title, field, weight, glyph in (
             ("Микрофон", self.devices, 5, "mic"),
             ("Словарь", self.profile, 4, "book"),
-            ("Распознавание", self.quality, 3, "sliders"),
+            ("Режим", self.quality, 3, "sliders"),
         ):
             if field is not self.devices:
                 inputs.addWidget(panel("vertical"), 0, Qt.AlignVCenter)
@@ -455,7 +456,8 @@ class Window(QMainWindow):
         self.profile.setToolTip("Словарь распознавания")
         outer.addLayout(inputs)
         layout.addWidget(deck, 4)
-        switches = box(None, True, 0, 8)
+        self.switch_row = QWidget()
+        switches = box(self.switch_row, True, 0, 8)
         switches.setContentsMargins(4, 0, 4, 0)
         self.autopaste = self.switch("paste", True)
         self.autopaste.setAccessibleName("Вставлять в исходное окно")
@@ -499,14 +501,14 @@ class Window(QMainWindow):
         )
         self.context_mode.currentIndexChanged.connect(self.update_slang)
         switches.addWidget(self.context_mode)
-        layout.addLayout(switches)
-        card = panel()
+        layout.addWidget(self.switch_row)
+        self.card = card = panel()
         self.cardbody = cardbody = box(card, False, 17, 10)
         caption = box(None, True, 0, 7)
         self.transcript_title = label("Расшифровка", "sub")
         caption.addWidget(self.transcript_title)
         self.edit_actions = []
-        self.count = label("0 слов", "muted")
+        self.count = label("0 слов", "wordCount")
         caption.addWidget(self.count)
         caption.addStretch()
         self.raw_text = ""
@@ -523,10 +525,25 @@ class Window(QMainWindow):
             self.edit_actions.append(b)
             caption.addWidget(b)
         self.copy_btn = button(" Копировать", self.copy, "copy", "primary")
+        self.copy_timer = QTimer(self)
+        self.copy_timer.setSingleShot(True)
+        self.copy_timer.timeout.connect(self.reset_copy)
         caption.addWidget(self.copy_btn)
+        self.focus_btn = button("", self.focus_editor, "expand", "flat", DIM)
+        self.focus_btn.setCheckable(True)
+        self.focus_btn.setFixedSize(34, 34)
+        self.focus_btn.setAccessibleName("Развернуть редактор")
+        self.focus_btn.setToolTip("Развернуть редактор  ·  F11")
+        caption.addWidget(self.focus_btn)
+        self.focus_key = QShortcut(QKeySequence("F11"), self)
+        self.focus_key.activated.connect(
+            lambda: self.focus_btn.click() if self.stack.currentIndex() == 0 else None
+        )
         cardbody.addLayout(caption)
         cardbody.addWidget(panel("divider"))
         self.editor = Transcript()
+        self.editor.example.clicked.connect(self.show_example)
+        self.editor.paste_btn.clicked.connect(self.paste_empty)
         self.editor.setObjectName("editor")
         self.editor.setAccessibleName("Редактор расшифровки")
         self.editor.setMinimumHeight(42)
@@ -574,12 +591,56 @@ class Window(QMainWindow):
         cardbody.addLayout(footer)
         layout.addWidget(card, 5)
         self.editor.textChanged.connect(self.counter)
+        self.editor.textChanged.connect(self.reset_copy)
         self.editor.selectionChanged.connect(
             lambda: self.lookup_btn.setText(
                 " Заменить картой" if self.editor.textCursor().hasSelection() else " Найти карту"
             )
         )
         self.counter()
+
+    def focus_editor(self, expanded):
+        self.deck.setVisible(not expanded)
+        self.switch_row.setVisible(not expanded)
+        self.focus_btn.glyph = "shrink" if expanded else "expand"
+        self.focus_btn.setIcon(icon(self.focus_btn.glyph, DIM))
+        title = "Свернуть редактор" if expanded else "Развернуть редактор"
+        self.focus_btn.setAccessibleName(title)
+        self.focus_btn.setToolTip(title + "  ·  F11")
+        if expanded and not self.editor.document().isEmpty():
+            self.editor.setFocus()
+
+    def paste_empty(self):
+        if self.editor.isReadOnly() or not self.editor.document().isEmpty():
+            return
+        if not QApplication.clipboard().text():
+            self.note.setText("В буфере обмена нет текста.")
+            return
+        self.clear()
+        self.editor.setFocus()
+        self.editor.paste()
+        self.note.setText("Текст из буфера обмена можно отредактировать здесь.")
+
+    def show_example(self):
+        if self.phase != "ready" or not self.editor.document().isEmpty():
+            return
+        gaming = self.profile.currentText() in (FULL, BG)
+        text = (
+            "Бармин Боб предлагает драконов. Пора бафать крайних существ. В таверне можно ролить до пары."
+            if gaming
+            else "Сегодня я закончу черновик статьи и отправлю его редактору. Завтра проверю заголовок и иллюстрации."
+        )
+        self.applied = []
+        self.accepted = []
+        self.training_profile = self.profile.currentText()
+        self.raw_text = ""
+        self.baseline = text
+        self.editor.insertPlainText(text)
+        if gaming and self.check_btn.isVisible():
+            self.check_context()
+        self.note.setText("Пример для редактирования. В историю он не добавлен.")
+        if self.review.edits:
+            self.note.setText("Пример   ·   Выберите подсвеченную фразу и нажмите «Применить».")
 
     def update_undo(self):
         can_edit = self.phase in ("ready", "error")
@@ -626,9 +687,16 @@ class Window(QMainWindow):
 
     def dragEnterEvent(self, event):
         if self.dropped_audio(event):
+            if self.stack.currentIndex() == 0:
+                change_style(self.card, "dropTarget")
             event.acceptProposedAction()
 
+    def dragLeaveEvent(self, event):
+        change_style(self.card, "panel")
+        super().dragLeaveEvent(event)
+
     def dropEvent(self, event):
+        change_style(self.card, "panel")
         path = self.dropped_audio(event)
         if path:
             event.acceptProposedAction()
@@ -639,9 +707,8 @@ class Window(QMainWindow):
             f"{pretty(len(catalog.rows()))} ID  ·  {pretty(len(catalog.card_lines().splitlines()))} русских названия  ·  База на устройстве"
         )
         line = box(None, True)
-        self.query = QLineEdit()
+        self.query = SearchBox()
         self.query.setPlaceholderText("Название на русском или английском, ID")
-        self.query.setClearButtonEnabled(True)
         self.query.setMaxLength(100)
         self.query.returnPressed.connect(self.confirm_card)
         line.addWidget(self.query, 1)
@@ -665,6 +732,9 @@ class Window(QMainWindow):
             header.resizeSection(i, width)
         self.table.doubleClicked.connect(self.confirm_card)
         inside.addWidget(self.table, 1)
+        self.no_cards = label("Нет совпадений. Попробуйте часть названия или смените группу карт.", "dim")
+        self.no_cards.setAlignment(Qt.AlignCenter)
+        inside.addWidget(self.no_cards, 1)
         foot = box(None, True)
         self.found = label("", "dim")
         foot.addWidget(self.found)
@@ -716,8 +786,7 @@ class Window(QMainWindow):
 
     def make_history(self):
         layout = self.page("Последние 50 записей этой сессии. После выхода история исчезнет.")
-        self.filter_text = QLineEdit()
-        self.filter_text.setClearButtonEnabled(True)
+        self.filter_text = SearchBox()
         self.filter_text.setPlaceholderText("Найти фразу в расшифровках")
         self.filter_text.textChanged.connect(self.history)
         layout.addWidget(self.filter_text)
@@ -731,7 +800,14 @@ class Window(QMainWindow):
         self.log_empty = label("Здесь будут последние расшифровки этого сеанса.", "dim")
         self.log_empty.setAlignment(Qt.AlignCenter)
         col.addWidget(self.log_empty, 1)
-        col.addWidget(self.log)
+        col.addWidget(self.log, 1)
+        self.history_preview = QPlainTextEdit()
+        self.history_preview.setObjectName("historyPreview")
+        self.history_preview.setAccessibleName("Текст выбранной расшифровки")
+        self.history_preview.setReadOnly(True)
+        self.history_preview.setFixedHeight(116)
+        col.addWidget(self.history_preview)
+        self.log.selectionModel().currentRowChanged.connect(self.preview_history)
         row = box(None, True)
         self.clear_history = button(" Очистить историю", self.forget, "trash", "flat", DIM)
         row.addWidget(self.clear_history)
@@ -876,9 +952,8 @@ class Window(QMainWindow):
         self.rule_filter.addItems(["Все правки", "По контексту", "Точные"])
         self.rule_filter.setAccessibleName("Тип исправления")
         top.addWidget(self.rule_filter)
-        self.rule_search = QLineEdit()
+        self.rule_search = SearchBox()
         self.rule_search.setPlaceholderText("Найти слово или фразу")
-        self.rule_search.setClearButtonEnabled(True)
         top.addWidget(self.rule_search, 1)
         self.add_exact = button(" Замена", lambda: self.toggle_entry(), "plus")
         self.add_exact.setToolTip("Добавить точную замену во всех профилях с подсказками")
@@ -1015,7 +1090,9 @@ class Window(QMainWindow):
         if found:
             self.rule_list.selectRow(0)
         self.model_link.setText(
-            f" Личная модель  ·  {count}" if self.use_model.isChecked() else " Модель выключена"
+            (" Личная модель" + (f"  ·  {count}" if count else ""))
+            if self.use_model.isChecked()
+            else " Модель выключена"
         )
         self.try_example()
 
@@ -1183,6 +1260,14 @@ class Window(QMainWindow):
                 or "Примеры обрабатываются на этом устройстве. В модель записываются выбранные пары и числовые признаки."
             )
 
+    def focus_search(self):
+        field = {1: self.query, 3: self.filter_text, 5: self.rule_search}.get(self.stack.currentIndex())
+        if field is None:
+            self.find_card()
+            return
+        field.setFocus()
+        field.selectAll()
+
     def find_card(self):
         self.pick = None
         cursor = self.editor.textCursor()
@@ -1226,7 +1311,9 @@ class Window(QMainWindow):
         self.cards.replace([(ru, en, num, catalog.GROUPS[g]) for ru, en, num, g in rows])
         for b in (self.copy_name, self.star_name, self.use_card):
             b.setEnabled(bool(rows))
-        self.found.setText(f"Найдено  ·  {pretty(len(rows))}" if rows else "Нет совпадений")
+        self.table.setVisible(bool(rows))
+        self.no_cards.setVisible(not rows)
+        self.found.setText(f"Найдено  ·  {pretty(len(rows))}" if rows else "")
         if extra:
             self.found.setText(f"Найдено {len(rows)}  ·  На слух {extra}")
         if rows:
@@ -1291,6 +1378,7 @@ class Window(QMainWindow):
         rows = [r for r in self.session if q in r[2].casefold()]
         self.logmodel.replace(rows)
         self.log.setVisible(bool(rows))
+        self.history_preview.setVisible(bool(rows))
         self.log_empty.setVisible(not rows)
         self.log_empty.setText(
             "Совпадений нет. Измените запрос."
@@ -1306,6 +1394,11 @@ class Window(QMainWindow):
         self.clear_history.setEnabled(bool(self.session))
         if rows:
             self.log.selectRow(0)
+        else:
+            self.history_preview.clear()
+
+    def preview_history(self):
+        self.history_preview.setPlainText(self.selected(self.log, self.logmodel, 2))
 
     def reopen(self):
         text = self.selected(self.log, self.logmodel, 2)
@@ -1334,12 +1427,16 @@ class Window(QMainWindow):
             elif 2 <= n % 10 <= 4:
                 tail = "слова"
         self.count.setText(f"{pretty(n)} {tail}")
-        self.copy_btn.setEnabled(bool(n) and self.phase in ("ready", "error"))
+        show_actions = bool(n) and self.phase in ("ready", "error")
+        self.count.setVisible(show_actions)
+        for action in (self.copy_btn, *self.edit_actions):
+            action.setVisible(show_actions)
+            action.setEnabled(show_actions)
+        self.editor.example.setEnabled(self.phase == "ready")
+        self.editor.layout_actions()
         self.compare_btn.setVisible(
             bool(self.raw_text and self.phase == "ready" and self.raw_text != self.editor.toPlainText())
         )
-        for btn in self.edit_actions:
-            btn.setEnabled(bool(n) and self.phase in ("ready", "error"))
         editable = bool(n and self.baseline and self.editor.toPlainText() != self.baseline)
         self.check_btn.setEnabled(bool(n) and self.phase == "ready")
         self.learn_btn.setEnabled(editable and self.phase == "ready")
@@ -1358,8 +1455,18 @@ class Window(QMainWindow):
         self.note.setText("Скопировано в буфер обмена.")
         return True
 
+    def reset_copy(self):
+        if self.copy_btn.text() == " Копировать":
+            return
+        self.copy_timer.stop()
+        self.copy_btn.setText(" Копировать")
+        self.copy_btn.setIcon(icon("copy", "#ffffff"))
+
     def copy(self):
-        self.copy_text(self.editor.toPlainText())
+        if self.copy_text(self.editor.toPlainText()):
+            self.copy_btn.setText(" Скопировано")
+            self.copy_btn.setIcon(icon("check", "#ffffff"))
+            self.copy_timer.start(1400)
 
     def clear(self):
         self.accepted = []
@@ -1537,6 +1644,9 @@ class Window(QMainWindow):
             self.release(self.key)
 
     def cancel(self):
+        if self.focus_btn.isChecked() and self.stack.currentIndex() == 0:
+            self.focus_btn.click()
+            return
         if self.phase == "file":
             self.discard = True
             self.backend.stop_file.set()
@@ -1552,9 +1662,11 @@ class Window(QMainWindow):
             self.idle("Вставка отменена.")
 
     def set_phase(self, phase):
+        if phase not in ("ready", "error") and self.focus_btn.isChecked():
+            self.focus_btn.click()
         self.phase = phase
+        self.focus_btn.setEnabled(phase in ("ready", "error"))
         self.bar.set_phase(phase)
-        self.counter()
         live = phase == "recording"
         ready = phase == "ready"
         self.test_btn.setEnabled(ready)
@@ -1581,10 +1693,6 @@ class Window(QMainWindow):
         )
         if not preview:
             self.draft.clear()
-        self.count.setVisible(not preview)
-        self.copy_btn.setVisible(not preview)
-        for action in self.edit_actions:
-            action.setVisible(not preview)
         self.file_progress.setVisible(file)
         self.file_title.setVisible(file)
         self.record.setVisible(not file)

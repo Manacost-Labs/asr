@@ -71,6 +71,29 @@ def check():
         app.processEvents()
         w.poll()
         assert w.phase == "ready" and w.hot_ok
+        app.processEvents()
+        assert w.editor.example.isVisible() and not w.copy_btn.isVisible()
+        w.editor.example.click()
+        assert w.review.edits and not w.session and not w.editor.paste_btn.isVisible()
+        example = w.editor.toPlainText()
+        w.focus_btn.click()
+        assert w.deck.isHidden() and w.switch_row.isHidden()
+        w.cancel()
+        assert w.deck.isVisible() and w.editor.toPlainText() == example
+        w.clear()
+        w.record.setFocus()
+        app.processEvents()
+        assert w.editor.paste_btn.isVisible()
+        app.clipboard().setText("Проверка буфера")
+        w.editor.paste_btn.click()
+        assert w.editor.toPlainText() == "Проверка буфера" and w.copy_btn.isVisible()
+        w.copy_btn.click()
+        assert w.copy_btn.text().strip() == "Скопировано"
+        w.clear()
+        w.focus_btn.click()
+        w.set_phase("processing")
+        assert not w.focus_btn.isChecked() and w.deck.isVisible() and w.editor.isReadOnly()
+        w.idle("")
         # Teach one local model head via the same confirmation dialog as a desktop user.
         from PySide6.QtCore import QTimer
 
@@ -187,6 +210,9 @@ def check():
         w.shortcut.setCurrentText("F8")
         assert w.hot_ok
         w.find_card()
+        w.query.setText("жжжжжж999")
+        w.search()
+        assert w.no_cards.isVisible() and not w.table.isVisible()
         w.query.setText("2949")
         w.search()
         assert w.cards.rowCount() == 1 and w.cards.items[0][0] == "Бранн Бронзобород"
@@ -232,9 +258,16 @@ def check():
         w.navigate(3)
         w.filter_text.setText("апать")
         assert w.logmodel.rowCount() == 2
+        assert w.history_preview.toPlainText() == w.logmodel.items[0][2]
+        w.log.selectRow(1)
+        assert w.history_preview.toPlainText() == w.logmodel.items[1][2]
+        w.filter_text.setText("нет_совпадений")
+        assert w.log_empty.isVisible() and not w.history_preview.toPlainText()
+        w.filter_text.setText("апать")
         w.reopen()
         assert "апать" in w.editor.toPlainText()
         w.keep.setChecked(False)
+        assert not w.history_preview.toPlainText()
         assert not w.session
         w.record.click()
         w.capture.device.chunks.send(array("h", [120] * 8000))

@@ -1,7 +1,7 @@
 [Setup]
 AppId=ManacostLabs.ManacostASR
 AppName=Manacost ASR
-AppVersion=0.9.0
+AppVersion=0.10.0
 AppPublisher=Manacost Labs
 AppPublisherURL=https://github.com/Manacost-Labs/asr
 DefaultDirName={localappdata}\Programs\ManacostASR
@@ -11,7 +11,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\ManacostASR.exe
 OutputDir=..\dist
-OutputBaseFilename=ManacostASR-0.9.0-Windows-x64-Setup
+OutputBaseFilename=ManacostASR-0.10.0-Windows-x64-Setup
 WizardStyle=modern
 Compression=lzma2/fast
 SolidCompression=yes

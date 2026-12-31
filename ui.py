@@ -4,7 +4,16 @@ import math
 from collections import deque
 from functools import lru_cache
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QEasingCurve,
+    QModelIndex,
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+    QVariantAnimation,
+)
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -14,6 +23,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -26,16 +36,16 @@ TEXT = "text"
 DARK = False
 PALETTES = [
     dict(
-        bg="#f5f6fa",
+        bg="#f4f5fb",
         surface="#ffffff",
         rail="#ffffff",
-        stroke="#e2e4ed",
+        stroke="#e1e4f0",
         line="#ebecf2",
-        text="#202139",
-        dim="#60657d",
-        soft="#71768e",
-        accent="#6044dc",
-        tint="#eeebff",
+        text="#1d203b",
+        dim="#565d79",
+        soft="#686f8b",
+        accent="#603ee0",
+        tint="#eeeaff",
         hover="#f2f3f9",
         field="#fafafd",
         off="#c3c6d3",
@@ -47,16 +57,16 @@ PALETTES = [
         shadow="#dee0ef",
     ),
     dict(
-        bg="#11121b",
-        surface="#1b1d2b",
-        rail="#171925",
-        stroke="#33364b",
+        bg="#10121e",
+        surface="#1a1d30",
+        rail="#151727",
+        stroke="#303550",
         line="#303247",
         text="#f4f3fc",
         dim="#b8bcd1",
         soft="#a1a6c1",
         accent="#b7a4ff",
-        tint="#342b57",
+        tint="#332c59",
         hover="#282a3e",
         field="#141623",
         off="#5b607e",
@@ -65,7 +75,7 @@ PALETTES = [
         red="#ff9aac",
         redbg="#482534",
         warn="#ffc488",
-        shadow="#11121b",
+        shadow="#10121e",
     ),
 ]
 
@@ -75,6 +85,12 @@ def tone(key):
 
 
 PATHS = {
+    "expand": "M9 4H4v5M15 4h5v5M20 15v5h-5M4 15v5h5",
+    "shrink": "M4 9h5V4M15 4v5h5M20 15h-5v5M9 20v-5H4",
+    "pasteText": "M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M9 3h6v4H9zM8 12h8M8 16h5",
+    "timer": "M21 13a9 9 0 1 0-18 0 9 9 0 1 0 18 0M12 8v5l3 2M9 2h6",
+    "arrow": "M4 12h16M14 6l6 6-6 6",
+    "folder": "M3 8V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18",
     "spark": "M10 4C11 10 12 11 18 12C12 13 11 14 10 21C9 14 8 13 2 12C8 11 9 10 10 4ZM19 2V8M16 5H22M19 17V21M17 19H21",
     "previous": "M15 6L9 12L15 18",
     "following": "M9 6L15 12L9 18",
@@ -198,7 +214,8 @@ def button(text, fn, glyph=None, name="action", color=TEXT):
         b.glyph_color = "#ffffff" if name in ("primary", "go") else color
         b.setIcon(icon(glyph, b.glyph_color))
         b.setIconSize(QSize(18, 18))
-    b.clicked.connect(fn)
+    if fn is not None:
+        b.clicked.connect(fn)
     return b
 
 
@@ -208,6 +225,25 @@ class Switch(QCheckBox):
         self.setFixedSize(36, 22)
         self.setChecked(value)
         self.setCursor(Qt.PointingHandCursor)
+
+        self.slide = QVariantAnimation(self)
+        self.slide.setDuration(125)
+        self.slide.setEasingCurve(QEasingCurve.OutCubic)
+        self.slide.valueChanged.connect(lambda _: self.update())
+        self.toggled.connect(self.move_handle)
+
+    def handle_x(self):
+        if self.slide.state() == self.slide.State.Running:
+            return self.slide.currentValue()
+        return 18 if self.isChecked() else 4
+
+    def move_handle(self, on):
+        start = self.handle_x() if self.slide.state() == self.slide.State.Running else (4 if on else 18)
+        self.slide.stop()
+        if self.isVisible():
+            self.slide.setStartValue(start)
+            self.slide.setEndValue(18 if on else 4)
+            self.slide.start()
 
     def hitButton(self, pos):
         return self.rect().contains(pos)
@@ -224,8 +260,15 @@ class Switch(QCheckBox):
         p.drawRoundedRect(1, 1, 34, 20, 10, 10)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#ffffff"))
-        p.drawEllipse(18 if self.isChecked() else 4, 4, 14, 14)
+        p.drawEllipse(self.handle_x(), 4, 14, 14)
         p.end()
+
+
+class SearchBox(QLineEdit):
+    def __init__(self):
+        super().__init__()
+        self.search_icon = self.addAction(icon("search", DIM), QLineEdit.LeadingPosition)
+        self.setClearButtonEnabled(True)
 
 
 class Combo(QComboBox):
@@ -233,6 +276,8 @@ class Combo(QComboBox):
 
     def symbol(self, name):
         self.glyph = name
+        if name != "spark":
+            self.setFixedHeight(50)
         self.setObjectName("choice")
         self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.setMinimumContentsLength(2)
@@ -270,7 +315,17 @@ class Combo(QComboBox):
                     text, text
                 )
             shown = self.fontMetrics().elidedText(text, Qt.ElideRight, max(1, available))
-            p.drawText(34, 0, available, self.height(), Qt.AlignLeft | Qt.AlignVCenter, shown)
+            top = 0
+            if self.glyph != "spark":
+                p.save()
+                font = self.font()
+                font.setPixelSize(12)
+                p.setFont(font)
+                p.setPen(QColor(tone(DIM)))
+                p.drawText(34, 5, available, 17, Qt.AlignLeft | Qt.AlignVCenter, self.accessibleName())
+                p.restore()
+                top = 15
+            p.drawText(34, top, available, self.height() - top, Qt.AlignLeft | Qt.AlignVCenter, shown)
         p.setPen(QPen(QColor(tone(DIM)), 1.6))
         x, y = self.width() - 18, self.height() // 2
         p.drawLine(x - 4, y - 2, x, y + 2)
@@ -382,7 +437,7 @@ QLabel#sub {font-size:16px;font-weight:600;}
 QLabel#clock {font-size:19px;font-weight:600;letter-spacing:1px;}
 QLabel#dim { color:@dim;font-size:13px;}
 QLabel#muted { color:@soft;font-size:12px;}
-QLabel#caption {color:@soft;font-size:11px;font-weight:600;letter-spacing:1px;}
+QLabel#caption {color:@soft;font-size:10px;font-weight:600;letter-spacing:1px;}
 QLabel#mint {color:@accent;font-size:13px;font-weight:600;}
 QLabel#pill, QLabel#live {color:@ok;background:@okbg;border-radius:12px;padding:5px 11px;font-size:12px;font-weight:600;}
 QLabel#live {color:@red;background:@redbg;}
@@ -392,9 +447,22 @@ QPushButton, QComboBox {background:@surface;border:1px solid @stroke;border-radi
 QPushButton:hover, QComboBox:hover {background:@hover; border-color:@off;}
 QPushButton:pressed {background:@tint;}
 QPushButton:focus, QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus {border-color:@accent;}
-QPushButton#nav {padding:12px 12px;text-align:left;background:transparent;color:@dim;border:none;border-radius:10px;font-size:14px;}
+QPushButton#nav {padding:12px 13px;text-align:left;background:transparent;color:@dim;border:none;border-radius:10px;font-size:14px;}
 QPushButton#nav:hover, QPushButton#flat:hover {background:@hover;color:@text;}
 QPushButton#nav:checked {background:@tint;color:@accent;font-weight:600;}
+QPushButton#emptyAction {padding:5px 11px;color:@accent;background:@field;border:1px solid @stroke;font-size:13px;font-weight:600;}
+QPushButton#emptyAction:hover,QPushButton#emptyAction:focus {background:@tint;border:1px solid @accent;}
+QFrame#deck {border:1px solid @stroke;border-radius:19px;background:@surface;}
+QLabel#wordCount {background:@field;color:@dim;border-radius:8px;font-size:12px;padding:4px 8px;}
+QFrame#dropTarget {background:@tint;border:2px dashed @accent;border-radius:18px;}
+QWidget#studio QLabel {color:white;}
+QWidget#studio QLabel#dim {color:#dfdbff;}
+QWidget#studio QPushButton#keycap {background:rgba(255,255,255,24);border:1px solid rgba(255,255,255,65);color:#ffffff;border-radius:7px;padding:4px 8px;font-size:12px;}
+QWidget#studio QPushButton#keycap:hover,QWidget#studio QPushButton#keycap:focus {background:rgba(255,255,255,52);border:1px solid #d6ceff;}
+QWidget#studio QPushButton#flat {color:white;background:rgba(255,255,255,24);}
+QWidget#studio QPushButton#flat:hover {background:rgba(255,255,255,53);}
+QWidget#studio QProgressBar {background:#494573;border-radius:5px;}
+QWidget#studio QProgressBar::chunk {background:#b4a1ff;border-radius:5px;}
 QPushButton#flat {border:0;background:transparent;padding:7px 8px;color:@dim;font-size:13px;}
 QPushButton#hardware {text-align:left;background:@field;border:1px solid @stroke;color:@text;font-size:13px;padding:10px;}
 QPushButton#hardware:hover {background:@tint;}
@@ -402,7 +470,7 @@ QPushButton#switchText {background:transparent;border:none;padding:2px 0;color:@
 QPushButton#switchText:hover {color:@accent;}
 QPushButton#keycap:hover {color:@accent;border-color:@accent;}
 QPushButton#recorder {border:0;background:transparent;padding:0;}
-QPushButton#primary, QPushButton#go, QPushButton#stop {color:#ffffff;background:#6845e2;border:none;font-weight:600;}
+QPushButton#primary, QPushButton#go, QPushButton#stop {color:#ffffff;background:#6541e6;border:none;font-weight:600;}
 QPushButton#go, QPushButton#stop {border-radius:12px;font-size:15px;padding:14px 20px;min-width:139px;}
 QPushButton#go:hover,QPushButton#primary:hover {background:#5630d8;}
 QPushButton#stop {background:#db365b;}
@@ -420,11 +488,13 @@ QMenu::item {padding:8px 18px;} QMenu::item:selected {background:@tint;}
 QMenu::separator {height:1px;background:@stroke;margin:5px;}
 QLineEdit,QPlainTextEdit,QTextBrowser#testReport {background:@surface;border:1px solid @stroke;border-radius:11px;padding:11px;selection-background-color:#7555e8;selection-color:white;}
 QPlainTextEdit {font-size:16px;}
+QPlainTextEdit#historyPreview {background:@field;border:1px solid @line;border-radius:12px;padding:12px;}
 QPlainTextEdit#editor {background:transparent;border:none;padding:4px 1px;font-size:18px;}
 QTableView {background:@surface;gridline-color:@line;border:none;selection-background-color:@tint;selection-color:@accent;outline:0;}
 QTableView#training::item:selected {color:@text;background:@tint;}
 QTableView#training::item:hover:!selected {background:@hover;}
 QTableView#training {selection-background-color:@tint;selection-color:@text;}
+QTableView::item:hover:!selected {background:@hover;}
 QTableView::item {padding-left:6px;border-bottom:1px solid @line;}
 QHeaderView::section {background:@field;color:@dim;padding:11px 6px;border:none;font-size:12px;font-weight:600;}
 QScrollBar:vertical {background:transparent;width:8px;} QScrollBar::handle:vertical {background:@off;min-height:32px;border-radius:4px;}
@@ -450,5 +520,7 @@ def apply_theme(app, dark):
     for w in QApplication.allWidgets():
         if isinstance(w, QPushButton) and getattr(w, "glyph", None):
             w.setIcon(icon(w.glyph, w.glyph_color))
+        if isinstance(w, SearchBox):
+            w.search_icon.setIcon(icon("search", DIM))
         if isinstance(w, (Switch, Combo)):
             w.update()
