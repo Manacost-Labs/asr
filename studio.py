@@ -132,6 +132,9 @@ class RecordButton(QPushButton):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        if self.height() < 142:
+            p.translate(self.width() * (1 - 0.77) / 2, 0)
+            p.scale(0.77, 0.77)
         center = QPointF(self.width() / 2, 59)
         recording = self.phase == "recording"
         color = "#e93766" if recording else "#7043f4"
@@ -157,7 +160,7 @@ class RecordButton(QPushButton):
         else:
             icon("mic" if self.phase == "ready" else "voice", "#ffffff", 36).paint(p, 107, 41, 36, 36)
         font = self.font()
-        font.setPixelSize(18)
+        font.setPixelSize(21 if self.height() < 142 else 18)
         font.setWeight(font.Weight.DemiBold)
         p.setFont(font)
         p.setPen(QColor(tone("text")))

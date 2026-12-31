@@ -71,6 +71,47 @@ def check():
         app.processEvents()
         w.poll()
         assert w.phase == "ready" and w.hot_ok
+        # Phrase review, including a non-BMP character and length-changing edits.
+        source = "В крайнюю правую позицию поставим титаривендера. Бармин Боб предлагает драконов."
+        fixed = source.replace("титаривендера", "Тита Ривендера").replace("Бармин", "Бармен")
+        w.append_mode.setChecked(True)
+        w.editor.setPlainText("🎙 Начало")
+        prefix = "🎙 Начало\n\n"
+        w.set_phase("processing")
+        w.result(source, 1)
+        app.processEvents()
+        assert w.editor.toPlainText() == prefix + fixed
+        assert w.review.isVisible() and len(w.editor.extraSelections()) == 2
+        w.review.flip.click()
+        w.review.next.click()
+        w.review.flip.click()
+        assert w.editor.toPlainText() == prefix + source
+        w.review.prev.click()
+        w.review.flip.click()
+        assert w.editor.toPlainText() == prefix + source.replace("титаривендера", "Тита Ривендера")
+        w.append_mode.setChecked(False)
+        w.context_mode.setCurrentIndex(1)
+        w.set_phase("processing")
+        w.result(source, 1)
+        assert w.editor.toPlainText() == source and len(w.review.edits) == 2
+        w.review.flip.click()
+        w.review.next.click()
+        w.review.flip.click()
+        assert w.editor.toPlainText() == fixed and not w.native.pastes
+        w.editor.insertPlainText("!")
+        assert not w.review.edits and not w.editor.extraSelections()
+        w.editor.setPlainText(source)
+        w.check_btn.click()
+        assert w.editor.toPlainText() == source and len(w.review.edits) == 2
+        w.context_mode.setCurrentIndex(2)
+        assert not w.review.isVisible() and not w.check_btn.isVisible()
+        assert w.corrected(source, w.active_profile, []) == source
+        w.context_mode.setCurrentIndex(0)
+        w.profile.setCurrentText(PLAIN)
+        assert not w.context_mode.isVisible() and w.corrected(source, PLAIN, []) == source
+        w.profile.setCurrentText(w.active_profile)
+        w.clear()
+        w.forget()
         assert changed_words("🎤 опать таверну", "🎤 апать таверну") == [[(3, 8)], [(3, 8)]]
         assert changed_words("не апать", "апать") == [[(0, 2)], []]
         assert w.record.isEnabled() and w.wave.isVisible()
@@ -261,6 +302,7 @@ def check():
         assert not w.compare_btn.isVisible()
         previous = w.editor.toPlainText(), list(w.session), app.clipboard().text(), list(w.native.pastes)
         assert w.test_btn.isEnabled()
+        w.profile.setCurrentIndex(0)
         dialog = MicTest(w, True)
         dialog.setModal(True)
         dialog.show()
@@ -280,6 +322,7 @@ def check():
         dialog.trial.events.put(("done", None))
         dialog.poll()
         assert dialog.chosen is True and "WER 0.0%" in dialog.report
+        assert "WER после правил" in dialog.report
         dialog.sample.setPlainText("Не апать таверну")
         assert "пропуск «не»" in dialog.report
         with patch("miniaudio.PlaybackDevice") as device:

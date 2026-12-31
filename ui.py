@@ -75,6 +75,10 @@ def tone(key):
 
 
 PATHS = {
+    "spark": "M10 4C11 10 12 11 18 12C12 13 11 14 10 21C9 14 8 13 2 12C8 11 9 10 10 4ZM19 2V8M16 5H22M19 17V21M17 19H21",
+    "previous": "M15 6L9 12L15 18",
+    "following": "M9 6L15 12L9 18",
+    "dismiss": "M6 6L18 18M6 18L18 6",
     "voice": "M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4",
     "mic": "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 10v2a7 7 0 0 0 14 0v-2 M12 19v3 M9 22h6",
     "history": "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2",
@@ -239,6 +243,10 @@ class Combo(QComboBox):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         if self.glyph:
+            if self.glyph == "spark":
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(tone("tint" if self.currentIndex() != 2 else "line")))
+                p.drawRoundedRect(self.rect(), 10, 10)
             if self.isEnabled() and (self.underMouse() or self.hasFocus()):
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(tone("hover")))
@@ -246,7 +254,15 @@ class Combo(QComboBox):
             icon(self.glyph, ACCENT if self.isEnabled() else DIM).paint(
                 p, 8, (self.height() - 18) // 2, 18, 18
             )
-            p.setPen(QColor(tone(TEXT if self.isEnabled() else DIM)))
+            p.setPen(
+                QColor(
+                    tone(
+                        (ACCENT if self.glyph == "spark" and self.currentIndex() != 2 else TEXT)
+                        if self.isEnabled()
+                        else DIM
+                    )
+                )
+            )
             available = self.width() - 59
             text = self.currentText()
             if self.fontMetrics().horizontalAdvance(text) > available:
@@ -345,6 +361,15 @@ QWidget { color:@text; font-size:14px; }
 QMainWindow, QWidget#bodyRoot, QStackedWidget, QDialog#review, QScrollArea {background:@bg;}
 QFrame#rail {background:@rail; border-right:1px solid @stroke;}
 QFrame#panel, QFrame#record {background:@surface;border:1px solid @stroke;border-radius:18px;}
+QFrame#suggestion {background:@field;border:1px solid @line;border-radius:11px;}
+QLabel#fraction, QLabel#category {color:@dim;font-size:12px;font-weight:600;}
+QLabel#category {background:@tint;color:@accent;border-radius:6px;padding:4px 8px;}
+QLabel#oldPhrase {color:@dim;font-size:14px;}
+QLabel#newPhrase {color:@accent;font-size:14px;font-weight:600;}
+QPushButton#step, QPushButton#decide {background:transparent;border:0;border-radius:7px;padding:2px;}
+QPushButton#decide {color:@accent;background:@tint;padding:7px 12px;font-size:13px;font-weight:600;}
+QPushButton#step:hover, QPushButton#step:focus {background:@tint;}
+QPushButton#decide:hover, QPushButton#decide:focus {background:@accent;color:@surface;}
 QFrame#record {background:@tint;}
 QFrame#bubble {background:@surface;border:1px solid @stroke;border-radius:19px;}
 QFrame#divider {background:@line; min-height:1px;max-height:1px;}

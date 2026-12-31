@@ -398,7 +398,22 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None):
     if lm is None or not (names or slang) or not text:
         return text
     index, known, aliases = vocabulary()
-    locked = {key(s) for s in protect}
+    # Match personal phrases before generating candidates, including mixed-language terms.
+    locked = defaultdict(set)
+    for term in protect:
+        normalized = key(term)
+        if normalized:
+            locked[normalized.split()[0]].add(normalized)
+    reserved = set()
+    if locked:
+        parts = list(re.finditer(r"[\w’'-]+", text))
+        for i, part in enumerate(parts):
+            terms = locked.get(key(part[0]))
+            if not terms:
+                continue
+            for end in range(i, min(i + 7, len(parts))):
+                if key(text[part.start() : parts[end].end()]) in terms:
+                    reserved.update(range(part.start(), parts[end].end()))
     out = []
     cursor = shift = 0
     links = (token for token in re.finditer(r"\S+", text) if LINK.search(token[0]))
@@ -408,12 +423,7 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None):
         words = [m[0].casefold().replace("ё", "е") for m in tokens]
         if len(tokens) < 2 or not any(GAME.match(w) or STRONG_ACTION.match(w) for w in words):
             continue
-        blocked = set()
-        if locked:
-            for i, tok in enumerate(tokens):
-                for end in range(i + 1, min(i + 7, len(tokens)) + 1):
-                    if key(text[tok.start() : tokens[end - 1].end()]) in locked:
-                        blocked.update(range(i, end))
+        blocked = {i for i, t in enumerate(tokens) if t.start() in reserved}
         for i, tok in enumerate(tokens):
             a = tok.start()
             if a < cursor or i in blocked or words[i] in LOCK:

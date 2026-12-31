@@ -13,6 +13,7 @@ from ui import Combo, box, button, icon, label, panel, tone
 EXAMPLES = {
     "Поля сражений": "На Полях сражений не будем апать таверну. Лучше собрать триплет, зафризить магазин и найти Бранна.",
     "Названия карт": "Сначала разыграем Бранна Бронзоборода. Сейчас нужен Тит Ривендер, а потом можно дайвить на шестой тир.",
+    "Карты и сленг": "Бармен Боб предлагает драконов. Будем фризить эту пару в таверне. В крайнюю правую позицию поставим Тита Ривендера.",
     "Обычная речь": "Сегодня вечером я закончу работу над статьёй, проверю заголовок и отправлю текст редактору. Не забудь про встречу.",
 }
 LIMIT = 30 * 32000
@@ -55,7 +56,7 @@ class MicTest(QDialog):
         self.example = Combo()
         self.example.addItems(list(EXAMPLES))
         if self.active_profile not in (FULL, BG):
-            self.example.setCurrentIndex(2)
+            self.example.setCurrentText("Обычная речь")
         self.example.setAccessibleName("Пример для чтения")
         controls.addWidget(self.example, 2)
         layout.addLayout(controls)
@@ -304,10 +305,15 @@ class MicTest(QDialog):
         ]
         scores = []
         for r in self.results:
-            edited = self.owner.corrected(r.raw, self.active_profile, [])
+            prior = self.owner.by_rules(r.raw, self.active_profile, [])
+            changes = []
+            start = time.perf_counter()
+            edited = self.owner.with_context(prior, self.active_profile, changes)
+            elapsed = (time.perf_counter() - start) * 1000
             try:
                 score = compare(reference, edited)
                 raw = compare(reference, r.raw)
+                rules = compare(reference, prior)
             except ValueError:
                 self.hint.setText("Слишком длинная расшифровка. Повторите запись с более коротким примером.")
                 self.details.clear()
@@ -316,13 +322,24 @@ class MicTest(QDialog):
             scores.append((r, score))
             header = f"{r.device}   ·   {r.seconds * 1000:.0f} мс   ·   {r.speed:.1f}×"
             measures = f"Ошибки по словам   {len(score.differences)} на {score.total}   ·   WER {score.wer:.1%}   ·   до правок {raw.wer:.1%}"
+            if self.active_profile in (BG, FULL) and self.owner.context_mode.currentIndex() != 2:
+                title = "Замен" if self.owner.context_mode.currentIndex() == 0 else "Подсказок"
+                measures += f"<br>WER после правил {rules.wer:.1%}   ·   {title} по контексту {len(changes)}   ·   Проверка {elapsed:.2f} мс"
             diff = "   ·   ".join(score.differences) or "Совпадение по всем словам"
             text = edited or "Речь не обнаружена"
             color = tone("warn") if score.differences else tone("accent")
             html.append(
                 f'<div style="font-size:16px;color:{tone("accent")}"><b>{header}</b></div><div style="color:{tone("dim")}">{measures}</div><div>{escape(text)}</div><div style="color:{color}">{escape(diff)}</div>'
             )
-            lines.extend([header, measures, "Распознано — " + r.raw, "После правок — " + text, diff])
+            lines.extend(
+                [
+                    header,
+                    measures.replace("<br>", "\n"),
+                    "Распознано — " + r.raw,
+                    "После правок — " + text,
+                    diff,
+                ]
+            )
             if r.encodes:
                 lines.append(f"CUDA · проходов энкодера {r.encodes}, совместных оценок декодера {r.decodes}")
         advice = ""

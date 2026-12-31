@@ -58,6 +58,8 @@ class PhraseModel(TestCase):
         self.assertEqual(lm.correct(card, names=False), card)
         self.assertEqual(lm.correct(phrase, slang=False), phrase)
         self.assertEqual(lm.correct(card, protect=["Лероя Джейкинса"]), card)
+        custom = "В таверне Бармин Боб TV предлагает драконов."
+        self.assertEqual(lm.correct(custom, protect=["Бармин Боб TV"]), custom)
         with patch("context_lm.model", return_value=None):
             self.assertEqual(lm.correct(card), card)
         with patch.object(lm.model(), "predict", return_value={"обычное": 0.99}):

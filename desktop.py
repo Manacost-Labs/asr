@@ -34,8 +34,10 @@ from PySide6.QtWidgets import (
 )
 
 import catalog
+import context_lm
 import native
 from bg_text import format_bg, format_russian
+from context_review import ContextReview
 from controls import QuickBar, Review
 from engine import (
     BG,
@@ -205,7 +207,7 @@ class Window(QMainWindow):
         brand.addWidget(logo)
         title = box(None, False, 0, 1)
         title.addWidget(label("Manacost", "logo"))
-        title.addWidget(label("Voice  /  0.7", "muted"))
+        title.addWidget(label("Voice  /  0.8", "muted"))
         brand.addLayout(title, 1)
         left.addLayout(brand)
         left.addSpacing(24)
@@ -241,7 +243,7 @@ class Window(QMainWindow):
         self.refresh_theme_button()
         bottom.addWidget(self.theme_btn)
         left.addLayout(bottom)
-        area = box(None, False, 0, 16)
+        self.area = area = box(None, False, 0, 16)
         area.setContentsMargins(30, 23, 30, 17)
         shell.addLayout(area, 1)
         heading = box(None, True)
@@ -312,11 +314,31 @@ class Window(QMainWindow):
             self.zoom_shortcuts.append(shortcut)
         self.test_shortcut = QShortcut(QKeySequence("Ctrl+M"), self)
         self.test_shortcut.activated.connect(self.test_mic)
+        self.check_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self.stack.widget(0))
+        self.check_shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+        self.check_shortcut.activated.connect(self.check_context)
         self.refresh_devices()
         self.set_phase("loading")
+        if self.context_mode.currentIndex() != 2 and context_lm.model():
+            context_lm.vocabulary()
         geometry = self.prefs.value("window_geometry")
         if geometry:
             self.restoreGeometry(geometry)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not hasattr(self, "cardbody"):
+            return
+        compact = self.height() < 730
+        self.area.setSpacing(9 if compact else 16)
+        self.area.setContentsMargins(
+            26 if compact else 30, 12 if compact else 23, 26 if compact else 30, 9 if compact else 17
+        )
+        self.stack.widget(0).layout().setSpacing(9 if compact else 17)
+        self.cardbody.setSpacing(6 if compact else 10)
+        self.cardbody.setContentsMargins(*((14, 10, 14, 10) if compact else (17, 17, 17, 17)))
+        self.record.setFixedHeight(110 if compact else 142)
+        self.wave.setMinimumHeight(155 if compact else 184)
 
     def refresh_theme_button(self):
         title = "Светлая тема" if self.dark else "Тёмная тема"
@@ -331,6 +353,7 @@ class Window(QMainWindow):
         self.refresh_theme_button()
         self.privacy.setPixmap(icon("local", DIM).pixmap(17, 17))
         self.wave.update()
+        self.review.render()
         for i, b in enumerate(self.nav):
             b.setIcon(icon(GLYPHS[i], ACCENT if b.isChecked() else DIM))
 
@@ -453,9 +476,21 @@ class Window(QMainWindow):
             switches.addWidget(description)
             switches.addSpacing(12)
         switches.addStretch()
+        self.context_mode = self.choice("context_mode", ["Контекст · Авто", "Подсказки", "Без контекста"])
+        self.context_mode.symbol("spark")
+        self.context_mode.setFixedSize(184, 34)
+        self.context_mode.setAccessibleName("Контекстное исправление")
+        self.context_mode.setToolTip(
+            "Локальная модель учитывает соседние слова.\n"
+            "Авто — применять замены до вставки.\n"
+            "Подсказки — предложить варианты только в редакторе.\n"
+            "Без контекста — оставить обычные правила."
+        )
+        self.context_mode.currentIndexChanged.connect(self.update_slang)
+        switches.addWidget(self.context_mode)
         layout.addLayout(switches)
         card = panel()
-        cardbody = box(card, False, 17, 10)
+        self.cardbody = cardbody = box(card, False, 17, 10)
         caption = box(None, True, 0, 7)
         self.transcript_title = label("Расшифровка", "sub")
         caption.addWidget(self.transcript_title)
@@ -483,12 +518,12 @@ class Window(QMainWindow):
         self.editor = Transcript()
         self.editor.setObjectName("editor")
         self.editor.setAccessibleName("Редактор расшифровки")
-        self.editor.setMinimumHeight(65)
+        self.editor.setMinimumHeight(42)
         self.editor.setAcceptDrops(False)
         self.draft = QPlainTextEdit()
         self.draft.setObjectName("editor")
         self.draft.setReadOnly(True)
-        self.draft.setMinimumHeight(65)
+        self.draft.setMinimumHeight(42)
         self.draft.setAcceptDrops(False)
         self.setAcceptDrops(True)
         self.output = QStackedWidget()
@@ -496,6 +531,8 @@ class Window(QMainWindow):
         self.output.addWidget(self.editor)
         self.output.addWidget(self.draft)
         cardbody.addWidget(self.output, 1)
+        self.review = ContextReview(self.editor)
+        cardbody.addWidget(self.review)
         cardbody.addWidget(panel("divider"))
         footer = box(None, True, 0, 6)
         self.undo_btn = button("", self.editor.undo, "undo", "flat", DIM)
@@ -514,6 +551,9 @@ class Window(QMainWindow):
         footer.addWidget(self.type_btn)
         self.set_size(self.prefs.value("editor_size", 18, type=int))
         footer.addStretch()
+        self.check_btn = button(" Проверить", self.check_context, "spark", "flat", ACCENT)
+        self.check_btn.setToolTip("Предложить исправления карт и сленга в редакторе (Ctrl+Enter)")
+        footer.addWidget(self.check_btn)
         self.lookup_btn = button(" Найти карту", self.find_card, "cards", "flat", DIM)
         self.lookup_btn.setToolTip("Выделите фразу в редакторе, чтобы заменить её на название из каталога.")
         footer.addWidget(self.lookup_btn)
@@ -1120,6 +1160,7 @@ class Window(QMainWindow):
         for btn in self.edit_actions:
             btn.setEnabled(bool(n) and self.phase in ("ready", "error"))
         editable = bool(n and self.baseline and self.editor.toPlainText() != self.baseline)
+        self.check_btn.setEnabled(bool(n) and self.phase == "ready")
         self.learn_btn.setEnabled(editable and self.phase == "ready")
 
     def copy_text(self, text):
@@ -1401,6 +1442,18 @@ class Window(QMainWindow):
         self.normalize.setEnabled(self.phase == "ready" and gaming)
         self.slang_label.setVisible(gaming)
         self.normalize.setVisible(gaming)
+        context = self.profile.currentText() in (BG, FULL)
+        self.context_mode.setVisible(context)
+        available = context_lm.model() is not None
+        self.context_mode.setEnabled(available and self.phase == "ready")
+        if not available:
+            self.context_mode.setToolTip("Модель недоступна. Работают обычные правила.")
+        enabled = context and available and self.context_mode.currentIndex() != 2
+        self.check_btn.setVisible(enabled)
+        if not enabled:
+            self.review.clear()
+        self.review.setVisible(self.phase == "ready" and bool(self.review.edits))
+        self.counter()
 
     def idle(self, message, short=""):
         self.pending_text = ""
@@ -1560,7 +1613,46 @@ class Window(QMainWindow):
         if self.bubble.isVisible():
             self.bubble.display("Распознаю…")
 
-    def corrected(self, text, profile, applied):
+    def with_context(self, text, profile, edits=None, suggest=False):
+        if profile not in (FULL, BG) or self.context_mode.currentIndex() == 2:
+            return text
+        protect = self.personal_text.splitlines()
+        if self.use_rules.isChecked():
+            protect.extend(b for a, b in self.rules.rows)
+        result = context_lm.correct(
+            text,
+            bg=profile == BG,
+            names=self.fix_names.isChecked(),
+            slang=self.normalize.isChecked(),
+            protect=protect,
+            edits=edits,
+        )
+        return text if suggest or self.context_mode.currentIndex() == 1 else result
+
+    def check_context(self):
+        if self.phase != "ready" or not self.check_btn.isVisible() or not self.check_btn.isEnabled():
+            return
+        text = self.editor.toPlainText()
+        if len(text) > 32000:
+            self.note.setText("Для проверки вставьте фрагмент до 32 000 символов.")
+            return
+        if not (self.normalize.isChecked() or self.fix_names.isChecked()):
+            self.note.setText("Включите «Игровой сленг» или исправление названий карт в настройках.")
+            return
+        edits = []
+        self.with_context(text, self.profile.currentText(), edits, suggest=True)
+        if not edits:
+            self.note.setText("Новых предложений по контексту нет.")
+            return
+        self.review.load(edits, applied=False)
+        self.review.show()
+        self.review.render(jump=True)
+        self.note.setText("Выберите подсвеченную фразу. Изменения останутся в редакторе.")
+
+    def corrected(self, text, profile, applied, edits=None):
+        return self.with_context(self.by_rules(text, profile, applied), profile, edits)
+
+    def by_rules(self, text, profile, applied):
         if self.russian.isChecked() and profile != PLAIN:
             text = format_russian(text)
         if self.normalize.isChecked() and profile not in (PLAIN, RUSSIAN):
@@ -1584,9 +1676,11 @@ class Window(QMainWindow):
         prefix = previous.rstrip() + "\n\n" if previous.strip() else ""
         self.raw_text = prefix + text
         self.applied = []
-        text = self.corrected(text, self.active_profile, self.applied)
+        edits = []
+        text = self.corrected(text, self.active_profile, self.applied, edits)
         self.baseline = prefix + text
         self.editor.setPlainText(self.baseline)
+        self.review.load(edits, len(prefix), self.context_mode.currentIndex() == 0)
         if prefix:
             self.editor.moveCursor(self.editor.textCursor().MoveOperation.End)
         if self.keep.isChecked():
