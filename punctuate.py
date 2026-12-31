@@ -13,10 +13,10 @@ QUESTION = set(
     "кто что где когда почему зачем куда откуда сколько какой какая какие какого какую которым как чем кому кого можно нужно стоит надо есть будет будем взять сможешь правда успеем хочешь разве неужели".split()
 )
 LINKS = set(
-    "а но зато однако чтобы если когда хотя пока потому который которые которых которая которого которую где почему зачем как что ли пусть ведь".split()
+    "а но зато однако чтобы если когда хотя пока потому которое которой которому котором которыми которым который которые которых которая которого которую где почему зачем как что ли пусть ведь".split()
 )
 REPORT = set(
-    "забудь забывай напоминаю написано говорится боюсь важно верю видел видно вижу вопрос говорили говорю говорят думаешь думал думаю заметил знаем знает знаешь знать знаю интересно кажется надеюсь написал напомни оказалось пишут подскажи покажи помнишь помню понимаю понял похоже предположим проверим проверить прочитал расскажи расскажите рассказать решат решил решили решим скажем скажи скажите сказал сказала сказали слышал спроси спросил спросить считаем считаешь считаю уверен уверена узнаем узнал узнать".split()
+    "объясни объясните объяснил сказать сказано договорились предлагаю решите заметили подозреваю жаль надеемся боюсь допустить признаю получается ожидаю уверен решил посмотри проверь забыл забудь забывай напоминаю написано говорится боюсь важно верю видел видно вижу вопрос говорили говорю говорят думаешь думал думаю заметил знаем знает знаешь знать знаю интересно кажется надеюсь написал напомни оказалось пишут подскажи покажи помнишь помню понимаю понял похоже предположим проверим проверить прочитал расскажи расскажите рассказать решат решил решили решим скажем скажи скажите сказал сказала сказали слышал спроси спросил спросить считаем считаешь считаю уверен уверена узнаем узнал узнать".split()
 )
 TRANSITION = set("затем теперь дальше потом давайте давай сначала сегодня".split())
 CLAUSE = set("если когда хотя пока".split())
@@ -26,11 +26,23 @@ LI = set("можно надо стоит нужно есть будет буде
 CANDIDATES = LINKS | QUESTION | TRANSITION
 
 
+def asks_choice(words):
+    return (
+        words[0] in ("ты", "вы")
+        and "или" in words
+        and words[1] in {"будешь", "будете", "хочешь", "хотите", "берешь", "берете", "пойдешь", "пойдете"}
+    )
+
+
 def question_features(words):
     first = words[0]
     return [
         "bias",
         "first=" + first,
+        "request"
+        if first in {"можешь", "можете"} or (first in {"ты", "вы"} and words[1:2] in (["можешь"], ["можете"]))
+        else "statement",
+        "choice" if asks_choice(words) else "regular",
         "ask" if first in QUESTION - LI else "other",
         "li" if "ли" in words[1:4] else "plain",
         "indirect" if first in REPORT else "direct",
@@ -57,10 +69,12 @@ def gap_features(words, i):
     if b.startswith("котор"):
         features.append("relative")
     if b == "пока" and c == "не":
-        features.append("wait")
+        features.append("until" if words[0] == "не" and i >= 3 else "wait")
+    if a == "пожалуйста" or b == "пожалуйста":
+        features.append("please")
     if (
         b in TRANSITION
-        and i >= 3
+        and i >= 2
         and c
         in {
             "мы",
@@ -168,7 +182,10 @@ def punctuation(line, protected):
                     cursor = tokens[i - 1].end()
                     begin = i
                     continue
-                if b not in CANDIDATES and (returned or words[begin] not in CLAUSE):
+                if b == "пожалуйста" and words[i - 1] == "и":
+                    continue
+                please = words[i - 1] == "пожалуйста" or b == "пожалуйста"
+                if not please and b not in CANDIDATES and (returned or words[begin] not in CLAUSE):
                     continue
                 if i >= 2 and words[i - 2 : i + 1] in (["вместо", "того", "чтобы"], ["для", "того", "чтобы"]):
                     continue
@@ -180,7 +197,14 @@ def punctuation(line, protected):
                 if b == "что" and words[i - 1] == "потому":
                     continue
                 if (
-                    i - begin >= 3
+                    (
+                        i - begin >= 3
+                        or (
+                            i - begin == 2
+                            and b in TRANSITION
+                            and ("new_step" in features or words[i - 1] == "привет")
+                        )
+                    )
                     and i + 1 < len(words)
                     and b in TRANSITION | QUESTION
                     and words[i - 1] not in REPORT
@@ -203,7 +227,17 @@ def punctuation(line, protected):
         tail = part.end()
         last = tokens[-1].end()
         previous_title = tokens[-1].start() in protected and bool(re.search("[.!?…]", line[last:tail]))
-        question = words[begin] in QUESTION or "ли" in words[begin + 1 : begin + 4]
+        request = words[begin] in {"можешь", "можете"} or (
+            words[begin] in {"ты", "вы"}
+            and words[begin + 1 : begin + 2] in (["можешь"], ["можете"])
+            and (len(words) - begin > 2 and words[begin + 2] not in {"не", "просто", "также", "всегда"})
+        )
+        question = (
+            request
+            or asks_choice(words[begin:])
+            or words[begin] in QUESTION
+            or "ли" in words[begin + 1 : begin + 4]
+        )
         question = (
             question
             and tokens[begin].start() not in protected
