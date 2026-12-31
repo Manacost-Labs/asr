@@ -100,6 +100,7 @@ def declined(name):
             break
     if head is None:
         return
+    genitive = None
     for case in CASES:
         out = list(words)
         for i, p in chosen.items():
@@ -111,6 +112,11 @@ def declined(name):
                 break
             out[i] = spelled(form.word, words[i])
         else:
+            if case == "gent":
+                genitive = out
+            elif case == "accs" and genitive and any(out[i] == genitive[i] != words[i] for i in chosen):
+                # The dictionary takes unknown surnames for things: «Бранна Бронзобород».
+                out = [genitive[i] if w == words[i] else w for i, w in enumerate(out)]
             yield " ".join(out)
 
 
