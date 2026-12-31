@@ -1,0 +1,24 @@
+Manacost ASR - development preview
+https://github.com/Manacost-Labs/asr
+
+TinyASR (dkaraush, Telegram), including en-ru-uk.tzf
+https://github.com/dkaraush/tinyasr
+Apache License 2.0. Modified the context graph, tokenization and decoder to support the complete card list.
+See TINYASR-LICENSE.txt and tools/tinyasr_catalog.patch in the source repository.
+Silero VAD (Silero Team) - https://github.com/snakers4/silero-vad
+See SILERO-LICENSE.txt.
+The preview does not require network access, save microphone recordings or upload transcripts.
+Card names from Manacost-Labs/hearthstone-i18n (4cb113e), HearthstoneJSON build 260747. Hearthstone belongs to Blizzard Entertainment.
+
+Qt / PySide6 Essentials / Shiboken 6.8.3
+Copyright The Qt Company Ltd and contributors. Dynamically loaded, unmodified.
+See LGPL-3.txt and GPL-3.txt for the GNU Lesser General Public License v3 and its terms.
+Sources: https://download.qt.io/archive/qt/6.8/6.8.3/submodules/
+https://code.qt.io/cgit/pyside/pyside-setup.git/tree/?h=v6.8.3
+Python and miniaudio components are distributed with their own notices.
+
+Selected Metal kernels from tinyasr.blood by Mahimai Raja J, Apache-2.0
+https://github.com/mahimairaja/tinyasr.blood/tree/4bb8cb6bc3c6c031d87e17141e7be017ef6de11a
+Manacost uses only FP32 mm, conv3, im2col3, dw7x4 and their helpers.
+New Objective-C dispatch and Rust integration for the Russian model.
+See BLOOD-NOTICE.txt and BLOOD-LICENSE.txt for credits and license terms.

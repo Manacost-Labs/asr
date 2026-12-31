@@ -1,0 +1,99 @@
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1003,6 +1003,8 @@
+ 
+ /// Conv2dSubsampling + ConvNeXt, channels-last images (t x f x c).
+ struct Embed {
++    // Optional host implementation, never used for the stateful streaming pass.
++    host: Option<crate::FrontEnd>,
+     c0: Linear, // 1 -> 8, 3x3 (im2col)
+     c1: Linear, // 8 -> 32, 3x3 stride 2
+     c2: Linear, // 32 -> 128, 3x3 stride (1, 2)
+@@ -1071,6 +1073,11 @@
+ }
+ 
+ impl Embed {
++    fn reference(&self, feats: &[f32], t: usize) -> Vec<f32> {
++        let (rows, tc) = self.convs(feats, t, 3);
++        self.convnext(&rows, tc + 6)
++    }
++
+     /// Convolutions up to (not including) ConvNeXt: features (t x 80) -> (t' x 19 x 128), t' = (t - 7) / 2 + 1.
+     /// `pad` rows of zeros before and after the output.
+     fn convs(&self, feats: &[f32], t: usize, pad: usize) -> (Vec<f32>, usize) {
+@@ -1606,6 +1613,7 @@
+         };
+         let pw1 = w.linear("encoder_embed.convnext.pointwise_conv1", true, None, C3)?;
+             let embed = Embed {
++                host: None,
+                 c0: w.conv_linear("encoder_embed.conv.0", 8, 1)?,
+                 c1: w.conv_linear("encoder_embed.conv.4", 32, 8)?,
+                 c2: w.conv_linear("encoder_embed.conv.7", C3, 32)?,
+@@ -1848,13 +1856,14 @@
+             return (Vec::new(), 0);
+         };
+         // the front end's buffers (each t x 19 x 128) go as soon as they are used, before the encoder runs
+-        let (mut e, tc) = {
+-            // with ConvNeXt's 3 rows of zero context on each side
+-            let (rows, tc) = emb.convs(feats, t, 3);
+-            let x = emb.convnext(&rows, tc + 6);
+-            drop(rows);
+-            (emb.finish(&x, tc), tc)
+-        };
++        let tc = ((t - 5) / 2 + 1) - 2;
++        let accelerated = if (480..=4096).contains(&t) {
++            emb.host.as_ref().and_then(|f| f(feats, t))
++                .filter(|v| v.len() == tc * FW * C3 && v.iter().all(|x| x.is_finite()))
++        } else { None };
++        let x = accelerated.unwrap_or_else(|| emb.reference(feats, t));
++        let mut e = emb.finish(&x, tc);
++        drop(x);
+         let lv = &self.lang_vec[lang];
+         e.chunks_exact_mut(lv.len()).for_each(|r| add(r, lv));
+         self.encode(e, tc, None, &[])
+@@ -2764,3 +2773,15 @@
+         assert!(Model::from_bytes(&bad).is_err());
+     }
+ }
++
++#[cfg(feature = "std")]
++impl Model {
++    pub(crate) fn set_front(&mut self, f: Option<crate::FrontEnd>) {
++        if let Some(emb) = self.embed.as_mut() { emb.host = f; }
++    }
++
++    pub(crate) fn reference_front(&self, x: &[f32], t: usize) -> Option<Vec<f32>> {
++        if !(16..=4096).contains(&t) || x.len() != 80*t { return None; }
++        self.embed.as_ref().map(|e| e.reference(x, t))
++    }
++}
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -306,3 +306,27 @@
+         }
+     }
+ }
++
++/// Optional pre-projection front end. All language-specific processing remains here.
++pub type FrontEnd = Box<dyn Fn(&[f32], usize) -> Option<Vec<f32>> + Send + Sync>;
++
++#[cfg(feature = "std")]
++impl Models {
++    pub fn set_front(&mut self, f: Option<FrontEnd>) { self.asr.set_front(f); }
++    pub fn reference_front(&self, x: &[f32], t: usize) -> Option<Vec<f32>> {
++        self.asr.reference_front(x,t)
++    }
++    pub fn frontend_weights(path: &std::path::Path) -> Result<Vec<Vec<f32>>, &'static str> {
++        let mut w = model::Tensors::parse_file(std::fs::File::open(path).map_err(|_| "cannot read model")?)?;
++        let mut result = Vec::new();
++        for name in ["conv.0", "conv.4", "conv.7", "convnext.depthwise_conv",
++                     "convnext.pointwise_conv1", "convnext.pointwise_conv2"] {
++            for attr in ["weight","bias"] {
++                let key = alloc::format!("encoder_embed.{name}.{attr}");
++                let (d, v) = w.take(&key)?;
++                result.push(v.f32(&d));
++            }
++        }
++        Ok(result)
++    }
++}

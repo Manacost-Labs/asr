@@ -1,0 +1,207 @@
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1330,6 +1330,7 @@
+ }
+ 
+ pub struct Model {
++    pub(crate) accel:Option<alloc::boxed::Box<dyn crate::Accelerator>>,
+     head: Option<Head>,
+     embed: Option<Embed>,
+     stacks: Vec<Stack>,
+@@ -1774,6 +1775,7 @@
+         let head = Head::load(&mut w, enc_dim, dec_dim)?;
+         let (vad_on, vad_off) = vad_thresholds(&w.text)?;
+         Ok(Model {
++            accel:None,
+             head,
+             embed,
+             stacks,
+@@ -1857,6 +1859,12 @@
+         };
+         // the front end's buffers (each t x 19 x 128) go as soon as they are used, before the encoder runs
+         let tc = ((t - 5) / 2 + 1) - 2;
++        if let Some(host)=&self.accel {
++            if let Some(y)=host.encode(feats,t,lang) {
++                let te=tc.div_ceil(self.out_down.len());
++                if y.len()==te*self.stacks.iter().map(|s|s.dim).max().unwrap_or(0) && y.iter().all(|v|v.is_finite()) {return (y,te);}
++            }
++        }
+         let accelerated = if (480..=4096).contains(&t) {
+             emb.host.as_ref().and_then(|f| f(feats, t))
+                 .filter(|v| v.len() == tc * FW * C3 && v.iter().all(|x| x.is_finite()))
+@@ -1889,6 +1897,28 @@
+             return;
+         }
+         let d = self.dec_dim;
++        if let Some(host)=&self.accel {
++            if d==512 && self.context==2 && self.dec_conv2.is_none() && self.lstm.as_ref().is_some_and(|l|l.hidden==d) {
++                let mut inp=Vec::with_capacity(n*4*d);
++                for (dec,id) in decs.iter().zip(ids) {
++                    inp.extend(self.dec_emb.row(*id));
++                    inp.extend_from_slice(&dec.h);
++                }
++                for dec in decs.iter() {inp.extend_from_slice(&dec.c);}
++                for dec in decs.iter() {inp.extend(self.dec_emb.row(*dec.ctx.last().unwrap()));}
++                if let Some(y)=host.project("predict",&inp,n) {
++                    if y.len()==3*n*d && y.iter().all(|v|v.is_finite()) {
++                        for (i,(dec,id)) in decs.iter_mut().zip(ids).enumerate() {
++                            dec.ctx.push(*id);
++                            dec.out.copy_from_slice(&y[i*d..(i+1)*d]);
++                            dec.h.copy_from_slice(&y[(n+i)*d..(n+i+1)*d]);
++                            dec.c.copy_from_slice(&y[(2*n+i)*d..(2*n+i+1)*d]);
++                        }
++                        return;
++                    }
++                }
++            }
++        }
+         let mut ys: Vec<f32> = if let Some(c2) = &self.dec_conv2 {
+             // Batch c2.lin_in and c2.lin_out across all `n` hypotheses instead of running m=1 per hypothesis.
+             let mut dws = vec![0.0f32; n * d];
+@@ -2106,7 +2136,7 @@
+         if let Some(dur) = &self.dur {
+             return self.greedy_tdt(dur, enc, t, lang, dec, frame0);
+         }
+-        let ep = self.joiner.enc.apply(enc, t);
++        let ep = self.project("joiner.encoder_proj", &self.joiner.enc, enc, t);
+         let jd = self.joiner.enc.n();
+         let (out, ids) = &self.joiner.out[lang];
+         let mut toks = Vec::new();
+@@ -2158,7 +2188,7 @@
+         for h in hyps.iter_mut() {
+             self.ensure_lang(&mut h.dec, lang);
+         }
+-        let ep = self.joiner.enc.apply(enc, t);
++        let ep = self.project("joiner.encoder_proj", &self.joiner.enc, enc, t);
+         let mut ihc = IhCache::default();
+         let (out, ids) = &self.joiner.out[lang];
+         let mut cand: Vec<(f32, usize, usize, f32)> = Vec::with_capacity(beam + 1); // (score, hyp, output index, token logp)
+@@ -2227,7 +2257,7 @@
+         beam: usize,
+         ctx: Option<&crate::context::ContextGraph>,
+     ) -> Vec<Token> {
+-        let ep = self.joiner.enc.apply(enc, t);
++        let ep = self.project("joiner.encoder_proj", &self.joiner.enc, enc, t);
+         let mut ihc = IhCache::default();
+         let (out, ids) = &self.joiner.out[lang];
+         let lsm_into = |v: &[f32], dst: &mut Vec<f32>| {
+@@ -2282,9 +2312,25 @@
+                 }
+                 let mut stay: Vec<Hyp> = Vec::new(); // zero-duration tokens: same frame, next round
+                 let nh = cur.len();
+-                let hrows = self.joint_rows(&ep, i, &cur.iter().map(|h| &h.dec).collect::<Vec<_>>());
+-                let lgall = out.apply(&hrows, nh);
+-                let ldall = dur.apply(&hrows, nh);
++                let result = self.accel.as_ref().and_then(|host| {
++                    let jd=self.joiner.enc.n();
++                    let mut batch=ep[i*jd..(i+1)*jd].to_vec();
++                    for hy in &cur {batch.extend_from_slice(&hy.dec.out);}
++                    let values=host.project("joint",&batch,nh)?;
++                    let cols=out.n()+dur.n();
++                    if values.len()!=nh*cols || !values.iter().all(|v|v.is_finite()){return None}
++                    let mut lg=Vec::with_capacity(nh*out.n());
++                    let mut ld=Vec::with_capacity(nh*dur.n());
++                    for row in values.chunks_exact(cols){
++                        lg.extend_from_slice(&row[..out.n()]);
++                        ld.extend_from_slice(&row[out.n()..]);
++                    }
++                    Some((lg,ld))
++                });
++                let (lgall,ldall)=result.unwrap_or_else(||{
++                    let hrows=self.joint_rows(&ep,i,&cur.iter().map(|h| &h.dec).collect::<Vec<_>>());
++                    (out.apply(&hrows,nh),dur.apply(&hrows,nh))
++                });
+                 let (vn, dn) = (lgall.len() / nh, ldall.len() / nh);
+                 for (hi, hy) in cur.iter().enumerate() {
+                     lsm_into(&lgall[hi * vn..(hi + 1) * vn], &mut lt);
+@@ -2374,7 +2420,7 @@
+     /// by at least 1; after TDT_MAX_SYM zero-duration tokens in a row by 1). A jump past this chunk's last frame is
+     /// carried into the next chunk (`dec.skip`).
+     fn greedy_tdt(&self, dur: &Linear, enc: &[f32], t: usize, lang: usize, dec: &mut Decoding, frame0: u32) -> Vec<Token> {
+-        let ep = self.joiner.enc.apply(enc, t);
++        let ep = self.project("joiner.encoder_proj", &self.joiner.enc, enc, t);
+         let jd = self.joiner.enc.n();
+         let (out, ids) = &self.joiner.out[lang];
+         let mut toks = Vec::new();
+@@ -2785,3 +2831,47 @@
+         self.embed.as_ref().map(|e| e.reference(x, t))
+     }
+ }
++
++impl Model {
++    pub(crate) fn decoder_check(&self,lang:usize)->(Vec<f32>,Vec<f32>,Vec<f32>,Vec<f32>){
++        let mut dec=Decoding::new(self,lang);
++        let id=self.joiner.out[lang].1[17];
++        let mut x=self.dec_emb.row(id);
++        x.extend_from_slice(&dec.h);
++        x.extend_from_slice(&dec.c);
++        x.extend(self.dec_emb.row(0));
++        self.advance(&mut dec,id);
++        let mut y=dec.out.clone();
++        y.extend_from_slice(&dec.h);
++        y.extend_from_slice(&dec.c);
++        let mut joint=vec![0.1;self.joiner.enc.n()];
++        let h=self.joint_rows(&joint,0,&[&dec]);
++        joint.extend_from_slice(&dec.out);
++        let mut logits=self.joiner.out[lang].0.apply(&h,1);
++        logits.extend(self.dur.as_ref().unwrap().apply(&h,1));
++        (x,y,joint,logits)
++    }
++
++    fn project(&self, name:&str, linear:&Linear, data:&[f32], rows:usize)->Vec<f32>{
++        if let Some(host)=&self.accel {
++            if let Some(y)=host.project(name,data,rows) {
++                if y.len()==rows*linear.n() && y.iter().all(|v|v.is_finite()) {return y;}
++            }
++        }
++        linear.apply(data,rows)
++    }
++
++    #[cfg(feature="std")]
++    pub(crate) fn network(&self,path:&std::path::Path,lang:usize)->R<crate::Network>{
++        let mut w=Tensors::parse_file(std::fs::File::open(path).map_err(|_| "cannot read model")?)?;
++        let mut weights=BTreeMap::new();
++        for key in w.t.keys().cloned().collect::<Vec<_>>() {
++            if key.starts_with("encoder") || key.starts_with("joiner.") || key=="lang_embed.weight"
++                || key.starts_with("decoder.lstm") || key=="decoder.conv.weight" || key=="lang_dec.weight" {
++                let (d,v)=w.take(&key)?;
++                weights.insert(key,v.f32(&d));
++            }
++        }
++        Ok(crate::Network{weights,config:w.cfg,lang,ids:self.joiner.out[lang].1.clone()})
++    }
++}
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -331,3 +331,31 @@
+         Ok(result)
+     }
+ }
++
++/// Optional full-context numerical backend. Language rules and beam search stay local.
++pub trait Accelerator: Send+Sync {
++    fn encode(&self, x:&[f32], t:usize, lang:usize)->Option<Vec<f32>>;
++    fn project(&self, name:&str, x:&[f32], rows:usize)->Option<Vec<f32>>;
++}
++
++#[cfg(feature="std")]
++pub struct Network {
++    pub lang:usize,
++    pub ids:Vec<u32>,
++    pub config:alloc::collections::BTreeMap<String,i32>,
++    pub weights:alloc::collections::BTreeMap<String,Vec<f32>>,
++}
++#[cfg(feature="std")]
++impl Models {
++    pub fn accelerator(&mut self, f:Box<dyn Accelerator>){self.asr.accel=Some(f);}
++    pub fn network(&self, path:&std::path::Path, lang:&str) -> Result<Network,&'static str>{
++        let id=self.one_lang(lang).map_err(|_|"unknown language")?;
++        self.asr.network(path,id)
++    }
++    pub fn decoder_check(&self,lang:usize)->(Vec<f32>,Vec<f32>,Vec<f32>,Vec<f32>){
++        self.asr.decoder_check(lang)
++    }
++    pub fn reference_encoder(&self, x:&[f32], t:usize, lang:usize)->Vec<f32> {
++        self.asr.encode_full(x,t,lang).0
++    }
++}

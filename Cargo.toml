@@ -1,0 +1,8 @@
+[package]
+name = "manacost-asr"
+version = "0.14.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tinyasr = { path = "vendor/tinyasr" }

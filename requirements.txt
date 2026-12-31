@@ -1,0 +1,5 @@
+miniaudio==1.73
+PySide6-Essentials==6.8.3
+
+# Build time only. The packaged app uses the installed NVIDIA driver.
+nvidia-cuda-nvrtc-cu12==12.4.127; sys_platform == "win32" and platform_machine == "AMD64"
