@@ -86,6 +86,27 @@ def bind(lib, name, result, *args):
     return fn
 
 
+def unicode_chunks(text):
+    """Single-line literal input. Never synthesize Return, Tab or shortcuts."""
+    if not text.strip() or len(text) > 1000 or not text.isprintable():
+        return
+    for start in range(0, len(text), 8):
+        raw = text[start : start + 8].encode("utf-16-le")
+        yield (c.c_uint16 * (len(raw) // 2)).from_buffer_copy(raw)
+
+
+class Keys(c.Structure):
+    _fields_ = [("vk", c.c_uint16), ("scan", c.c_uint16), ("flags", U), ("time", U), ("extra", P)]
+
+
+class Data(c.Union):
+    _fields_ = [("keys", Keys), ("pad", c.c_byte * (32 if c.sizeof(P) == 8 else 24))]
+
+
+class Input(c.Structure):
+    _fields_ = [("kind", U), ("data", Data)]
+
+
 class Windows(QAbstractNativeEventFilter, Bindings):
     def __init__(self, owner, callback):
         super().__init__()
@@ -172,15 +193,6 @@ class Windows(QAbstractNativeEventFilter, Bindings):
         if self.target() != target or self.modifiers():
             return False
 
-        class Keys(c.Structure):
-            _fields_ = [("vk", c.c_uint16), ("scan", c.c_uint16), ("flags", U), ("time", U), ("extra", P)]
-
-        class Data(c.Union):
-            _fields_ = [("keys", Keys), ("pad", c.c_byte * (32 if c.sizeof(P) == 8 else 24))]
-
-        class Input(c.Structure):
-            _fields_ = [("kind", U), ("data", Data)]
-
         def key(vk, up):
             return Input(1, Data(keys=Keys(vk, 0, 2 if up else 0, 0, None)))
 
@@ -189,6 +201,20 @@ class Windows(QAbstractNativeEventFilter, Bindings):
         if 0 < count < 4:
             self.send(2, (Input * 2)(keys[2], keys[3]), c.sizeof(Input))
         return count == 4
+
+    def type_text(self, target, text):
+        sent = False
+        for units in unicode_chunks(text):
+            if target is None or self.target() != target or self.modifiers():
+                return False
+            events = [
+                Input(1, Data(keys=Keys(0, unit, flags, 0, None))) for unit in units for flags in (4, 6)
+            ]
+            batch = (Input * len(events))(*events)
+            if self.send(len(batch), batch, c.sizeof(Input)) != len(batch):
+                return False
+            sent = True
+        return sent
 
     def close(self):
         self.set_key(None)
@@ -218,6 +244,9 @@ class Mac(Bindings):
         self.flags = bind(cg, "CGEventSourceFlagsState", c.c_uint64, I)
         self.make = bind(cg, "CGEventCreateKeyboardEvent", P, P, c.c_uint16, c.c_bool)
         self.set_flags = bind(cg, "CGEventSetFlags", None, P, c.c_uint64)
+        self.set_unicode = bind(
+            cg, "CGEventKeyboardSetUnicodeString", None, P, c.c_size_t, c.POINTER(c.c_uint16)
+        )
         self.post = bind(cg, "CGEventPostToPid", None, I, P)
         self.register = bind(carbon, "RegisterEventHotKey", I, U, U, Pair, P, U, c.POINTER(P))
         self.unregister = bind(carbon, "UnregisterEventHotKey", I, P)
@@ -302,6 +331,27 @@ class Mac(Bindings):
             self.post(target.pid, event)
             self.drop(event)
         return True
+
+    def type_text(self, target, text):
+        sent = False
+        for units in unicode_chunks(text):
+            if target is None or self.target() != target or self.modifiers():
+                return False
+            down = self.make(None, 0, True)
+            up = self.make(None, 0, False)
+            try:
+                if not down or not up:
+                    return False
+                for event in (down, up):
+                    self.set_flags(event, 0)
+                    self.set_unicode(event, len(units), units)
+                    self.post(target.pid, event)
+                sent = True
+            finally:
+                for event in (down, up):
+                    if event:
+                        self.drop(event)
+        return sent
 
     def close(self):
         self.set_key(None)

@@ -7,7 +7,7 @@ from array import array
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 
 from benchmark import Reading
 from controls import changed_words
@@ -38,6 +38,7 @@ class Desktop:
 
     def __init__(self, owner, callback):
         self.pastes = []
+        self.typed = []
 
     def set_keys(self, choices):
         return {"hold": "Занято"} if choices.get("hold") == "F9" else {}
@@ -47,6 +48,10 @@ class Desktop:
 
     def modifiers(self):
         return self.held
+
+    def type_text(self, target, text):
+        self.typed.append((target, text))
+        return True
 
     def paste(self, target):
         self.pastes.append(target)
@@ -426,6 +431,69 @@ def check():
             assert prefs.value("gpu_mode") == "NVIDIA CUDA"
         w.poll()
         assert w.phase == "ready"
+        # No-focus dock, transient overlay, clean speech, opt-out and focus-safe delivery.
+        w.navigate(0)
+        w.profile.setCurrentIndex(0)
+        w.active_profile = w.profile.currentText()
+        w.show_preview.setChecked(True)
+        w.clean.setChecked(True)
+        w.keep.setChecked(True)
+        w.autopaste.setChecked(True)
+        w.append_mode.setChecked(False)
+        w.overlay.setChecked(True)
+        w.show_bar.setChecked(False)
+        w.bar.dismiss()
+        w.native.focus = 42
+        w.input_mode.setCurrentIndex(1)
+        app.clipboard().setText("Оставить")
+        raw = "Эээ, мы не будем м-м-м апать таверну."
+        fixed = "Мы не будем апать таверну."
+        assert w.corrected(raw, PLAIN, []) == raw
+        w.clean.setChecked(False)
+        assert w.corrected(raw, w.active_profile, []) == raw
+        w.clean.setChecked(True)
+        w.hotkey("toggle")
+        assert w.bar.isVisible() and not w.bar.pinned and not w.bar.caption
+        assert w.bar.testAttribute(Qt.WA_ShowWithoutActivating)
+        assert w.bar.windowFlags() & Qt.WindowDoesNotAcceptFocus
+        w.mini_preview.setChecked(True)
+        w.show_draft(raw)
+        assert w.bar.caption and w.bar.preview == fixed
+        w.capture.device.chunks.send(array("h", [120] * 8000))
+        w.bar.buttons["toggle"].click()
+        assert w.phase == "processing"
+        w.backend.events.get_nowait()
+        w.result(raw)
+        assert w.phase == "ready" and w.raw_text == raw and w.baseline == fixed
+        assert w.native.typed == [(42, fixed)] and app.clipboard().text() == "Оставить"
+        assert not w.bar.preview and w.session[0][2] == fixed
+        w.bar.dismiss()
+        assert not w.bar.isVisible()
+        w.show_bar.setChecked(True)
+        w.bar.buttons["more"].click()
+        assert w.bar.buttons["copy"].isVisible() and w.bar.extra
+        w.bar.buttons["toggle"].click()
+        assert not w.bar.extra and w.bar.buttons["cancel"].isVisible()
+        w.bar.buttons["cancel"].click()
+        assert w.phase == "ready" and w.bar.buttons["toggle"].isVisible()
+        prior = (w.raw_text, w.editor.toPlainText(), list(w.session))
+        w.target = 42
+        w.set_phase("processing")
+        w.result("Эээ… ааа ооо!")
+        assert prior == (w.raw_text, w.editor.toPlainText(), w.session)
+        assert w.bar.notice == "Только паузы"
+        w.native.held = True
+        w.hotkey("paste")
+        w.native.focus = 43
+        w.native.held = False
+        w.poll()
+        assert w.native.typed == [(42, fixed)] and app.clipboard().text() == "Оставить"
+        assert w.bar.notice == "Без вставки" and w.bar.buttons["copy"].isVisible()
+        w.show_bar.setChecked(False)
+        w.overlay.setChecked(False)
+        w.hotkey("toggle")
+        assert w.phase == "recording" and not w.bar.isVisible()
+        w.cancel()
         w.shutdown()
         w.close()
 

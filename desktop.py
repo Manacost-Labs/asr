@@ -10,7 +10,6 @@ from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QDesktopServices,
     QFont,
-    QGuiApplication,
     QIcon,
     QKeySequence,
     QShortcut,
@@ -39,7 +38,7 @@ import context_lm
 import native
 from bg_text import format_bg, format_russian
 from context_review import ContextReview
-from controls import QuickBar, Review
+from controls import Review
 from engine import (
     BG,
     FULL,
@@ -56,6 +55,8 @@ from engine import (
 )
 from learning import Rules, proposals
 from mic_test import MicTest
+from quickbar import QuickBar
+from speech_cleanup import clean_speech
 from studio import RecordButton, Signal, Transcript
 from training_ui import Badge, LessonDialog, ModelBanner
 from ui import (
@@ -65,7 +66,6 @@ from ui import (
     SearchBox,
     Switch,
     Table,
-    Wave,
     apply_theme,
     box,
     button,
@@ -133,37 +133,6 @@ def table(headers):
     return v, model
 
 
-class Bubble(QFrame):
-    def __init__(self):
-        super().__init__(
-            None,
-            Qt.ToolTip
-            | Qt.FramelessWindowHint
-            | Qt.WindowStaysOnTopHint
-            | Qt.WindowDoesNotAcceptFocus
-            | Qt.WindowTransparentForInput,
-        )
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setFixedSize(300, 54)
-        row = box(self, True, 0)
-        base = panel("bubble")
-        row.addWidget(base)
-        content = box(base, True, 10)
-        self.status = label("●  00:00", "mint")
-        self.wave = Wave(True)
-        content.addWidget(self.status)
-        content.addWidget(self.wave, 1)
-
-    def display(self, text):
-        self.status.setText(text)
-        if not self.isVisible():
-            screen = QGuiApplication.screenAt(self.cursor().pos()) or QGuiApplication.primaryScreen()
-            work = screen.availableGeometry()
-            self.move(work.center().x() - self.width() // 2, work.bottom() - self.height() - 38)
-            self.show()
-
-
 class Window(QMainWindow):
     def __init__(self, backend, prefs=None, platform=native.install, personal=PERSONAL):
         super().__init__()
@@ -213,7 +182,7 @@ class Window(QMainWindow):
         brand.addWidget(logo)
         title = box(None, False, 0, 1)
         title.addWidget(label("Manacost", "logo"))
-        title.addWidget(label("Voice   ·   0.10", "muted"))
+        title.addWidget(label("Voice   ·   0.11", "muted"))
         brand.addLayout(title, 1)
         left.addLayout(brand)
         left.addSpacing(24)
@@ -268,7 +237,6 @@ class Window(QMainWindow):
         area.addLayout(heading)
         self.stack = QStackedWidget()
         area.addWidget(self.stack, 1)
-        self.bubble = Bubble()
         self.bar = QuickBar(self)
         self.make_voice()
         self.make_catalog()
@@ -288,9 +256,6 @@ class Window(QMainWindow):
         status.addWidget(self.privacy)
         status.addWidget(self.note, 1)
         area.addLayout(status)
-        self.bubble_timer = QTimer(self)
-        self.bubble_timer.setSingleShot(True)
-        self.bubble_timer.timeout.connect(self.bubble.hide)
         try:
             self.native = platform(self, self.hotkey)
         except Exception as exc:
@@ -462,7 +427,7 @@ class Window(QMainWindow):
         self.autopaste = self.switch("paste", True)
         self.autopaste.setAccessibleName("Вставлять в исходное окно")
         self.autopaste.setToolTip(
-            "Вставлять итог диктовки по горячей клавише в активное поле через буфер обмена."
+            "Вводить итог диктовки в исходное поле. Способ ввода выбирается в настройках."
         )
         self.normalize = self.switch("normalize", True)
         self.normalize.setAccessibleName("Исправлять игровой сленг")
@@ -847,12 +812,36 @@ class Window(QMainWindow):
             col.addWidget(card)
             return sub
 
+        self.clean = self.switch("clean_speech", True)
+        entry(
+            "Чистая речь",
+            "Убирать паузы вроде «эээ», «а-а-а» и «эмм». Исходная фраза доступна в «Сравнить». Режим «Без подсказок» сохраняет всё.",
+            self.clean,
+        )
+        self.input_mode = self.choice("input_mode", ["Через буфер", "Ввод текста"])
+        entry(
+            "Ввод в другие приложения",
+            "Буфер заменяется текстом диктовки. Если вставка не работает, выберите «Ввод текста» для одной строки до 1 000 символов без буфера.",
+            self.input_mode,
+        )
         self.show_preview = self.switch("preview", True)
         entry(
             "Живой черновик",
             "Показывать речь по мере распознавания. Вставляется только итоговый текст.",
             self.show_preview,
         )
+        self.overlay = self.switch("overlay", True)
+        entry("Индикатор записи", "Показывать таймер и уровень звука поверх других окон.", self.overlay)
+        self.mini_preview = self.switch("mini_preview", False)
+        entry(
+            "Текст над мини-панелью",
+            "Показывать последние слова поверх других приложений во время диктовки. Требуется живой черновик.",
+            self.mini_preview,
+        )
+        self.mini_preview.setEnabled(self.show_preview.isChecked())
+        self.show_preview.toggled.connect(self.mini_preview.setEnabled)
+        self.mini_preview.toggled.connect(self.bar.layout_bar)
+        self.show_preview.toggled.connect(self.bar.layout_bar)
         if NVIDIA:
             self.gpu = Combo()
             self.gpu.addItems(GPU_MODES)
@@ -896,11 +885,9 @@ class Window(QMainWindow):
         self.copy_after = self.switch("copy", False)
         entry(
             "Копировать результат",
-            "При автовставке буфер обмена всегда заменяется текстом диктовки.",
+            "Копировать результат, когда автовставка не используется.",
             self.copy_after,
         )
-        self.overlay = self.switch("overlay", True)
-        entry("Индикатор записи", "Показывать таймер и уровень звука поверх других окон.", self.overlay)
         self.keep = self.switch("history", True)
         self.keep.toggled.connect(lambda enabled: self.history() if enabled else self.forget())
         entry("История сеанса", "При отключении список сразу очистится.", self.keep)
@@ -1571,7 +1558,6 @@ class Window(QMainWindow):
         self.prefs.setValue("window_geometry", self.saveGeometry())
         self.timer.stop()
         self.bar.hide()
-        self.bubble.hide()
         if self.tray:
             self.tray.hide()
         if self.native:
@@ -1600,7 +1586,12 @@ class Window(QMainWindow):
             elif action == "paste":
                 self.paste_again()
             elif action == "copy":
-                self.copy()
+                if self.editor.toPlainText().strip():
+                    self.bar.feedback(
+                        "Скопировано" if self.copy_text(self.editor.toPlainText()) else "Ошибка буфера", True
+                    )
+                else:
+                    self.bar.feedback("Нет текста", True)
             elif action in ("edit", "search"):
                 self.restore()
                 if action == "edit":
@@ -1621,14 +1612,10 @@ class Window(QMainWindow):
         if not text.strip() or target is None:
             message = "Нет текста" if not text.strip() else "Нет поля ввода"
             self.note.setText(message)
-            if self.overlay.isChecked():
-                self.bubble.display(message)
-                self.bubble_timer.start(1400)
+            self.bar.feedback(message, True)
             return
         self.target = target
-        if self.overlay.isChecked():
-            self.bubble_timer.stop()
-            self.bubble.display("Вставка…")
+        self.bar.reveal()
         self.send_text(text)
 
     def send_text(self, text):
@@ -1656,8 +1643,8 @@ class Window(QMainWindow):
         elif self.phase == "processing":
             self.discard = True
             self.target = None
-            self.bubble.hide()
             self.note.setText("Запись отменена.")
+            self.bar.dismiss()
         elif self.phase == "sending":
             self.idle("Вставка отменена.")
 
@@ -1726,6 +1713,8 @@ class Window(QMainWindow):
             self.stack.widget(6),
             self.normalize,
             self.autopaste,
+            self.input_mode,
+            self.clean,
         ):
             w.setEnabled(ready or phase == "error")
         self.update_slang()
@@ -1754,11 +1743,7 @@ class Window(QMainWindow):
         self.target = self.key = None
         self.set_phase("ready")
         self.note.setText(message)
-        if short and self.bubble.isVisible():
-            self.bubble.display(short)
-            self.bubble_timer.start(1600)
-        else:
-            self.bubble.hide()
+        self.bar.feedback(short)
 
     def open_audio(self):
         if self.phase != "ready":
@@ -1812,7 +1797,7 @@ class Window(QMainWindow):
         self.target = None
         self.key = "file"
         self.discard = False
-        self.bubble.hide()
+        self.bar.dismiss()
         self.navigate(0)
         self.file_progress.setRange(0, 1000)
         self.file_progress.setValue(0)
@@ -1824,6 +1809,10 @@ class Window(QMainWindow):
         self.backend.import_file(path, hints)
 
     def show_draft(self, text):
+        if self.clean.isChecked() and self.active_profile != PLAIN:
+            text = clean_speech(text)
+        if self.phase == "recording":
+            self.bar.set_preview(text)
         self.draft.setPlainText(text)
         bar = self.draft.verticalScrollBar()
         bar.setValue(bar.maximum())
@@ -1854,10 +1843,7 @@ class Window(QMainWindow):
                 return
             self.clock.setText(stamp(duration))
             self.set_phase("processing")
-            self.result(text, duration)
-            self.note.setText(
-                f"Аудио {stamp(duration)}  ·  Распознано за {seconds:.1f} с  ·  {duration / max(seconds, 0.001):.1f}×"
-            )
+            self.result(text, duration, seconds)
 
     def start(self, key):
         if self.phase != "ready":
@@ -1873,9 +1859,8 @@ class Window(QMainWindow):
             self.capture.start(hints, device_id=self.device_ids[self.devices.currentIndex()])
         except Exception as exc:
             self.idle(f"Запись не началась. Проверьте микрофон и словарь. {exc}")
-            if key in ("global", "toggle") and self.overlay.isChecked():
-                self.bubble.display("Ошибка записи")
-                self.bubble_timer.start(2000)
+            if key in ("global", "toggle"):
+                self.bar.feedback("Ошибка записи", True)
             return
         self.key = key
         self.preview_token += 1
@@ -1885,11 +1870,10 @@ class Window(QMainWindow):
         self.clock.setText("00:00")
         self.set_phase("recording")
         self.note.setText("Идёт запись. Лимит одной фразы — 2 минуты.")
-        self.bubble_timer.stop()
-        if key in ("global", "toggle") and self.overlay.isChecked():
-            self.bubble.display("●  00:00")
+        if key in ("global", "toggle"):
+            self.bar.reveal()
         else:
-            self.bubble.hide()
+            self.bar.dismiss()
 
     def release(self, key, cancel=False):
         if self.phase != "recording" or self.key != key:
@@ -1897,15 +1881,16 @@ class Window(QMainWindow):
         try:
             submitted = self.capture.stop(cancel)
         except Exception as exc:
-            self.idle(str(exc))
+            self.idle(str(exc), "Ошибка записи")
             return
         if not submitted:
-            self.idle("Запись отменена." if cancel else "Слишком короткая запись.")
+            self.idle(
+                "Запись отменена." if cancel else "Слишком короткая запись.",
+                "Отменено" if cancel else "Слишком коротко",
+            )
             return
         self.set_phase("processing")
         self.note.setText("Распознавание на устройстве…")
-        if self.bubble.isVisible():
-            self.bubble.display("Распознаю…")
 
     def with_context(self, text, profile, edits=None, suggest=False, preview=False):
         if profile not in (FULL, BG) or (not preview and self.context_mode.currentIndex() == 2):
@@ -1957,6 +1942,8 @@ class Window(QMainWindow):
         return self.with_context(self.by_rules(text, profile, applied), profile, edits)
 
     def by_rules(self, text, profile, applied):
+        if self.clean.isChecked() and profile != PLAIN:
+            text = clean_speech(text)
         if self.russian.isChecked() and profile != PLAIN:
             text = format_russian(text)
         if self.normalize.isChecked() and profile not in (PLAIN, RUSSIAN):
@@ -1967,7 +1954,7 @@ class Window(QMainWindow):
             text = self.rules.apply(text, applied)
         return text
 
-    def result(self, text, file_seconds=None):
+    def result(self, text, file_seconds=None, processing_seconds=None):
         if self.phase != "processing":
             return
         if self.discard or not text.strip():
@@ -1978,10 +1965,15 @@ class Window(QMainWindow):
             return
         previous = self.editor.toPlainText() if self.append_mode.isChecked() else ""
         prefix = previous.rstrip() + "\n\n" if previous.strip() else ""
-        self.raw_text = prefix + text
-        self.applied = []
+        raw = text
+        applied = []
         edits = []
-        text = self.corrected(text, self.active_profile, self.applied, edits)
+        text = self.corrected(raw, self.active_profile, applied, edits)
+        if not text.strip():
+            self.idle("В записи только паузы. Предыдущий текст сохранён.", "Только паузы")
+            return
+        self.raw_text = prefix + raw
+        self.applied = applied
         self.training_profile = self.active_profile
         self.accepted = (
             [
@@ -2008,7 +2000,10 @@ class Window(QMainWindow):
             del self.session[50:]
             self.history()
         if file_seconds is not None:
-            self.idle("Файл распознан.")
+            message = "Файл распознан."
+            if processing_seconds is not None:
+                message = f"Аудио {stamp(file_seconds)}  ·  Распознано за {processing_seconds:.1f} с  ·  {file_seconds / max(processing_seconds, 0.001):.1f}×"
+            self.idle(message)
         elif self.target is not None:
             self.send_text(text)
         elif self.copy_after.isChecked() and self.copy_text(text):
@@ -2021,9 +2016,21 @@ class Window(QMainWindow):
     def deliver(self):
         try:
             if self.target is not None and self.target == self.native.target():
-                if self.native.modifiers() and time.monotonic() < self.deadline:
+                if self.native.modifiers():
+                    if time.monotonic() < self.deadline:
+                        return
+                    self.idle("Отпустите клавиши и повторите вставку.", "Без вставки")
                     return
-                if not self.native.modifiers() and self.copy_text(self.pending_text):
+                if self.input_mode.currentIndex() == 1:
+                    if self.native.type_text(self.target, self.pending_text):
+                        self.idle("Команда ввода отправлена без замены буфера обмена.", "Введено")
+                    else:
+                        self.idle(
+                            "Проверьте поле ввода. Для длинного текста и абзацев выберите ввод через буфер.",
+                            "Без вставки",
+                        )
+                    return
+                if self.copy_text(self.pending_text):
                     if self.native.paste(self.target):
                         self.idle("Отправлена команда вставки. Текст также в буфере обмена.", "Готово")
                         return
@@ -2078,8 +2085,8 @@ class Window(QMainWindow):
                 except Exception:
                     pass
                 self.target = None
-                self.bubble.hide()
                 self.set_phase("error")
+                self.bar.feedback("Ошибка движка")
                 self.note.setText(value)
             elif kind == "text":
                 self.result(value)
@@ -2095,18 +2102,16 @@ class Window(QMainWindow):
                 self.next_preview = self.capture.size + 10240
             duration = self.capture.size / 32000
             self.clock.setText(stamp(duration))
-            self.bar.time.setText(stamp(duration))
-            if self.bubble.isVisible():
-                self.bubble.display("●  " + stamp(duration))
+            self.bar.tick(stamp(duration), self.capture.level)
             if self.capture.size >= LIMIT:
                 self.release(self.key)
             elif time.monotonic() - self.capture.last_packet > 4:
                 self.cancel()
                 self.note.setText("Микрофон не отвечает. Проверьте устройство в настройках.")
+                self.bar.feedback("Нет сигнала")
         elif self.phase == "sending":
             self.deliver()
         self.wave.tick(active, self.capture.level)
-        self.bubble.wave.tick(active, self.capture.level)
 
 
 def application():
