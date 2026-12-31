@@ -1,31 +1,24 @@
 """One focus-free dictation surface for pinned controls and transient feedback."""
 
 from collections import deque
-from math import pi, sin
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QCursor,
     QGuiApplication,
-    QLinearGradient,
     QPainter,
     QPen,
 )
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
-from ui import icon
+from ui import PALETTES, blend, icon
 
-WHITE = "#faf9ff"
-LILAC = "#c6baff"
-PINK = "#ff668c"
-
-
-def gradient(x, y, w, h, colors):
-    g = QLinearGradient(x, y, x + w, y + h)
-    for i, c in enumerate(colors):
-        g.setColorAt(i / (len(colors) - 1), QColor(c))
-    return g
+# The panel sits on top of games and other apps, so it always uses the dark palette.
+INK = PALETTES[1]
+WHITE = INK["text"]
+LILAC = INK["accent"]
+PINK = INK["red"]
 
 
 def text(p, rect, value, size=14, color=WHITE, align=Qt.AlignCenter):
@@ -56,14 +49,11 @@ class Action(QAbstractButton):
         p.setPen(Qt.NoPen)
         if not self.isEnabled():
             p.setOpacity(0.38)
-        if self.isDown():
-            p.setOpacity(0.72)
         if self.name == "toggle":
             live = self.parent().phase == "recording"
-            colors = ("#ff8098", "#fa3562") if live else ("#9981ff", "#6940ed")
-            if self.underMouse():
-                colors = ("#ff99ac", "#ff3461") if live else ("#b1a1ff", "#754eff")
-            p.setBrush(gradient(0, 0, r.width(), r.height(), colors))
+            key = "danger" if live else "fill"
+            state = "press" if self.isDown() else ("hover" if self.underMouse() else "")
+            p.setBrush(QColor(INK[key + state]))
             p.drawRoundedRect(r, 20, 20)
             if live:
                 p.setBrush(QColor(WHITE))
@@ -73,9 +63,9 @@ class Action(QAbstractButton):
                 text(p, QRectF(33, 0, r.width() - 37, 40), "Диктовать", 14)
         else:
             if self.underMouse() or self.name == "cancel" or self.isChecked():
-                p.setBrush(QColor(255, 255, 255, 41 if self.underMouse() else 22))
+                p.setBrush(QColor(255, 255, 255, 56 if self.isDown() else (38 if self.underMouse() else 20)))
                 p.drawRoundedRect(r, 18, 18)
-            ink = WHITE if self.underMouse() else "#dddaf4"
+            ink = WHITE if self.underMouse() else INK["dim"]
             if self.name == "more" and not self.isChecked():
                 p.setBrush(QColor(ink))
                 for i in (-6, 0, 6):
@@ -105,6 +95,7 @@ class QuickBar(QWidget):
         if not isinstance(self.anchor, QPoint):
             self.anchor = None
         self.levels = deque(maxlen=32)
+        self.silent = False
         self.seconds = "00:00"
         self.preview = ""
         self.notice = ""
@@ -162,6 +153,7 @@ class QuickBar(QWidget):
             self.levels.clear()
         if phase == "recording":
             self.seconds = "00:00"
+            self.silent = False
         title = "Завершить диктовку" if phase == "recording" else "Начать диктовку"
         self.buttons["toggle"].setAccessibleName(title)
         self.buttons["toggle"].setToolTip(title)
@@ -196,10 +188,11 @@ class QuickBar(QWidget):
         self.temporary = False
         self.layout_bar()
 
-    def tick(self, elapsed, level):
+    def tick(self, elapsed, level, silent=False):
         if not self.isVisible() or self.phase != "recording":
             return
         self.seconds = elapsed
+        self.silent = silent
         self.levels.append(min(1, 1.55 * level**0.55))
         self.update()
 
@@ -329,24 +322,28 @@ class QuickBar(QWidget):
     def shell(self, p, r):
         for i in range(9, 0, -1):
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(12, 9, 38, 4 + (9 - i) * 2))
+            p.setBrush(QColor(8, 7, 14, 4 + (9 - i) * 2))
             p.drawRoundedRect(
                 r.adjusted(-i / 1.35, 2 - i / 1.35, i / 1.35, 2 + i / 1.35),
                 r.height() / 2 + i * 0.7,
                 r.height() / 2 + i * 0.7,
             )
-        p.setPen(QPen(QColor("#514b71"), 1))
-        p.setBrush(gradient(r.left(), r.top(), r.width(), r.height(), ("#1c1c31", "#27233e", "#19192c")))
+        p.setPen(QPen(QColor(INK["off"]), 1))
+        p.setBrush(QColor(INK["surface"]))
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
 
     def draw_notice(self, p, x, y, msg):
         p.save()
         p.translate(x, y)
         ok = msg in ("Готово", "Скопировано", "Введено")
+        failed = "Ошибка" in msg or msg == "Нет сигнала"
+        glyph, ink, back = (
+            ("check", "ok", "okbg") if ok else (("alert", "warn", "warnbg") if failed else ("text", "accent", "tint"))
+        )
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#234442" if ok else "#41355d"))
+        p.setBrush(QColor(INK[back]))
         p.drawEllipse(QPointF(26, 0), 14, 14)
-        icon("check" if ok else "text", "#88efc6" if ok else LILAC).paint(p, 17, -9, 18, 18)
+        icon(glyph, INK[ink]).paint(p, 17, -9, 18, 18)
         text(p, QRectF(48, -20, 172, 40), msg, 14, WHITE, Qt.AlignLeft | Qt.AlignVCenter)
         p.restore()
 
@@ -374,22 +371,23 @@ class QuickBar(QWidget):
             p.setBrush(QColor(PINK))
             p.drawEllipse(QPointF(59, 27), 3.7, 3.7)
             text(p, QRectF(65, 0, 52, 54), self.seconds, 15, PINK if self.seconds >= "01:50" else WHITE)
-            wave = gradient(124, 0, 99, 0, ("#8ce5ff", "#a390ff", "#ec9aff"))
-            p.setPen(QPen(wave, 2.7, Qt.SolidLine, Qt.RoundCap))
-            for i in range(23):
+            if self.silent:
+                text(p, QRectF(119, 0, 108, 54), "Нет звука", 14, INK["warn"])
+            for i in range(0 if self.silent else 23):
                 level = self.levels[-1 - i] if i < len(self.levels) else 0
-                height = 0.7 + level * 14 * (0.6 + 0.4 * sin(pi * i / 22))
+                height = 0.3 + level * 14
+                p.setPen(QPen(blend(PINK, INK["off"], i / 22), 2.7, Qt.SolidLine, Qt.RoundCap))
                 p.drawLine(QPointF(221 - i * 4.3, 27 - height), QPointF(221 - i * 4.3, 27 + height))
         elif (self.notice and not self.toast) or self.phase == "error":
             msg = self.notice or "Ошибка движка"
             self.draw_notice(p, 0, 27, msg)
         elif self.phase == "ready":
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#9995b8"))
+            p.setBrush(QColor(INK["off"]))
             for yy in (22, 27, 32):
                 for xx in (12, 17):
                     p.drawEllipse(QPointF(xx, yy), 1.25, 1.25)
-            p.setPen(QColor("#484361"))
+            p.setPen(QColor(INK["stroke"]))
             p.drawLine(187, 17, 187, 37)
         else:
             p.setPen(QPen(QColor(LILAC), 2.6, Qt.SolidLine, Qt.RoundCap))

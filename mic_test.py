@@ -3,12 +3,12 @@
 import time
 from html import escape, unescape
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QDialog, QPlainTextEdit, QProgressBar, QTextBrowser
 
 from benchmark import Trial, compare, recommend, signal_info, words
 from engine import BG, FULL, Capture
-from ui import Combo, box, button, icon, label, panel, tone
+from ui import DIM, TEXT, WHITE, Combo, box, button, change_style, fit, label, panel, set_glyph, tone
 
 EXAMPLES = {
     "Поля сражений": "На Полях сражений не будем апать таверну. Лучше собрать триплет, зафризить магазин и найти Бранна.",
@@ -52,7 +52,7 @@ class MicTest(QDialog):
         self.nvidia = nvidia
         self.setWindowTitle("Manacost  ·  Тест микрофона")
         self.setObjectName("review")
-        self.resize(880, 680)
+        fit(self, 880, 680)
         self.buf = bytearray()
         self.audio = b""
         self.capture = Capture(self.packet)
@@ -66,11 +66,11 @@ class MicTest(QDialog):
         self.active_profile = owner.profile.currentText()
         layout = box(self, False, 22, 12)
         top = box(None, True)
-        top.addWidget(label("Тест микрофона", "title"))
+        top.addWidget(label("Тест микрофона", "headline"))
         top.addStretch()
-        top.addWidget(label(self.active_profile + "   ·   " + owner.quality.currentText(), "pill"))
+        top.addWidget(label(self.active_profile + "   ·   " + owner.quality.currentText(), "category"))
         layout.addLayout(top)
-        controls = box(None, True)
+        controls = box(None, True, 0, 8)
         self.device = Combo()
         self.device.setSizeAdjustPolicy(Combo.AdjustToMinimumContentsLengthWithIcon)
         self.device.setMinimumContentsLength(12)
@@ -86,27 +86,28 @@ class MicTest(QDialog):
         self.example.setAccessibleName("Пример для чтения")
         controls.addWidget(self.example, 2)
         layout.addLayout(controls)
-        pane = panel("record")
-        col = box(pane, False, 15, 8)
-        col.addWidget(label("Прочитайте вслух или впишите свой текст", "mint"))
+        pane = panel()
+        col = box(pane, False, 16, 8)
+        col.addWidget(label("Прочитайте вслух или впишите свой текст", "item"))
         self.sample = QPlainTextEdit()
-        self.sample.setObjectName("editor")
+        self.sample.setObjectName("sample")
         self.sample.setAccessibleName("Эталон для сравнения")
+        self.sample.document().setDocumentMargin(1)
+        self.sample.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.sample.setPlainText(EXAMPLES[self.example.currentText()])
-        self.sample.setFixedHeight(83)
+        self.sample.setFixedHeight(72)
         self.sample.textChanged.connect(self.changed)
         self.example.currentTextChanged.connect(lambda key: self.sample.setPlainText(EXAMPLES[key]))
         col.addWidget(self.sample)
-        row = box(None, True, 0, 12)
-        self.record = button(" Записать тест", self.toggle, "mic", "go", "#ffffff")
+        row = box(None, True, 0, 10)
+        self.record = button(" Записать тест", self.toggle, "mic", "primary")
         self.time = label("00:00", "sub")
         self.level = QProgressBar()
-        self.level.setFixedHeight(9)
         self.level.setTextVisible(False)
         self.level.setRange(0, 100)
         self.level.setValue(0)
         self.level.setAccessibleName("Уровень микрофона")
-        self.cancel = button("Отмена", self.abort, "close", "flat")
+        self.cancel = button(" Отмена", self.abort, "close", "flat", DIM)
         self.retry = button(" Повторить замер", self.run_trial, "refresh")
         self.retry.setToolTip("Распознать ту же запись ещё раз")
         row.addWidget(self.record)
@@ -131,7 +132,7 @@ class MicTest(QDialog):
         self.details.setMinimumHeight(124)
         layout.addWidget(self.details, 1)
         footer = box(None, True)
-        self.copy = button(" Копировать отчёт", self.copy_report, "copy", "flat")
+        self.copy = button(" Копировать отчёт", self.copy_report, "copy", "flat", DIM)
         self.apply = button("", self.apply_choice, None, "primary")
         self.close_btn = button("Закрыть", self.reject)
         footer.addWidget(self.copy)
@@ -177,7 +178,7 @@ class MicTest(QDialog):
         playing = self.player is not None
         self.listen.setVisible(ready and bool(self.audio))
         self.listen.setText(" Остановить" if playing else " Прослушать")
-        self.listen.setIcon(icon("stop" if playing else "play"))
+        set_glyph(self.listen, "stop" if playing else "play", TEXT)
         self.device.setEnabled(ready and not playing)
         self.retry.setEnabled(not playing)
         self.example.setEnabled(ready)
@@ -186,8 +187,8 @@ class MicTest(QDialog):
         self.record.setText(
             " Завершить" if live else (" Записать заново" if self.audio else " Записать тест")
         )
-        self.record.setIcon(icon("stop" if live else "mic", "#ffffff"))
-        self.record.setStyleSheet("background:#dc3252;" if live else "")
+        set_glyph(self.record, "stop" if live else "mic", WHITE)
+        change_style(self.record, "stop" if live else "primary")
         self.retry.setVisible(ready and bool(self.audio))
         self.cancel.setVisible(not ready)
         self.copy.setEnabled(ready and bool(self.report))

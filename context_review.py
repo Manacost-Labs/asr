@@ -156,7 +156,7 @@ class ContextReview(QFrame):
             s = QTextEdit.ExtraSelection()
             s.cursor = self.selection(j)
             personal = e.kind == "Личное"
-            s.format.setBackground(QColor(tone(("okbg" if personal else "tint") if j == i else "field")))
+            s.format.setBackground(QColor(tone(("okbg" if personal else "tint") if j == i else "hover")))
             s.format.setForeground(QColor(tone("ok" if personal else "accent")))
             s.format.setFontUnderline(j == i or not self.applied[j])
             selections.append(s)
