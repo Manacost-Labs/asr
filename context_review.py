@@ -140,6 +140,9 @@ class ContextReview(QFrame):
         self.next.setEnabled(len(self.edits) > 1)
         self.number.setText(f"{i + 1} / {len(self.edits)}")
         self.kind.setText(edit.kind)
+        self.kind.setObjectName("personalTag" if edit.kind == "Личное" else "category")
+        self.kind.style().unpolish(self.kind)
+        self.kind.style().polish(self.kind)
         self.flip.setText("Вернуть исходное" if self.applied[i] else "Применить")
         self.fit_text()
         self.ranges = []
@@ -152,8 +155,9 @@ class ContextReview(QFrame):
             self.ranges.append((pos, pos + len(e.after if self.applied[j] else e.before)))
             s = QTextEdit.ExtraSelection()
             s.cursor = self.selection(j)
-            s.format.setBackground(QColor(tone("tint" if j == i else "field")))
-            s.format.setForeground(QColor(tone("accent")))
+            personal = e.kind == "Личное"
+            s.format.setBackground(QColor(tone(("okbg" if personal else "tint") if j == i else "field")))
+            s.format.setForeground(QColor(tone("ok" if personal else "accent")))
             s.format.setFontUnderline(j == i or not self.applied[j])
             selections.append(s)
         self.editor.setExtraSelections(selections)

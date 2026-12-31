@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui import TEXT, box, button, icon, label, panel, tone
+from ui import TEXT, Combo, box, button, icon, label, panel, tone
 
 
 class QuickBar(QFrame):
@@ -106,19 +106,27 @@ class QuickBar(QFrame):
 
 
 class Review(QDialog):
-    def __init__(self, owner, pairs):
+    def __init__(self, owner, pairs, lessons=None, profile=""):
         super().__init__(owner)
         self.setWindowTitle("Запомнить исправления")
         self.setObjectName("review")
-        self.resize(550, min(550, 210 + len(pairs) * 48))
+        self.resize(600, min(630, 224 + len(pairs) * 52))
         body = box(self, False, 22, 14)
-        body.addWidget(label("Какие замены запомнить?", "sub"))
-        sub = label(
-            "Только выбранные пары сохранятся на устройстве. Во время диктовки они будут заменяться автоматически.",
-            "dim",
-        )
-        sub.setWordWrap(True)
-        body.addWidget(sub)
+        self.lessons = lessons or {}
+        self.profile = profile
+        bar = box(None, True)
+        bar.addWidget(label("Запомнить правки", "sub"))
+        bar.addStretch()
+        self.mode = Combo()
+        if self.lessons:
+            self.mode.addItem("По контексту")
+        self.mode.addItem("Точная замена")
+        self.mode.setAccessibleName("Способ обучения")
+        bar.addWidget(self.mode)
+        body.addLayout(bar)
+        self.sub = label("", "dim")
+        self.sub.setWordWrap(True)
+        body.addWidget(self.sub)
         sc = QScrollArea()
         sc.setWidgetResizable(True)
         sc.setFrameShape(QFrame.NoFrame)
@@ -138,11 +146,39 @@ class Review(QDialog):
         footer = box(None, True)
         footer.addStretch()
         footer.addWidget(button("Отмена", self.reject, None, "flat"))
-        footer.addWidget(button(" Запомнить", self.accept, "check", "primary", "#143927"))
+        self.save = button(" Запомнить", self.accept, "check", "primary")
+        footer.addWidget(self.save)
+        for check, _ in self.options:
+            check.toggled.connect(lambda: self.save.setEnabled(bool(self.selected())))
+        self.mode.currentIndexChanged.connect(self.update_mode)
+        self.update_mode()
         body.addLayout(footer)
 
+    def adaptive(self):
+        return self.mode.currentText() == "По контексту"
+
+    def update_mode(self):
+        contextual = self.adaptive()
+        hint = f"Профиль «{self.profile}». Модель учтёт соседние слова. На устройстве останутся выбранные пары и числовые признаки контекста."
+        if len(self.lessons) < len(self.options):
+            hint += " Для остальных пар выберите точную замену."
+        self.sub.setText(
+            hint
+            if contextual
+            else "Эти замены будут применяться независимо от соседних слов во всех профилях с подсказками."
+        )
+        self.save.setText(" Обучить модель" if contextual else " Сохранить")
+        for check, pair in self.options:
+            learned = self.lessons.get(pair) if contextual else None
+            check.setEnabled(not contextual or bool(learned))
+            before, after = (learned.before, learned.after) if learned else pair
+            text = f"Оставлять «{before}» без изменений" if before == after else f"{before}    →    {after}"
+            check.setText(text)
+            check.setToolTip(text)
+        self.save.setEnabled(bool(self.selected()))
+
     def selected(self):
-        return [pair for check, pair in self.options if check.isChecked()]
+        return [pair for check, pair in self.options if check.isEnabled() and check.isChecked()]
 
 
 def changed_words(before, after):

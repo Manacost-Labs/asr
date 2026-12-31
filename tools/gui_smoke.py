@@ -71,6 +71,55 @@ def check():
         app.processEvents()
         w.poll()
         assert w.phase == "ready" and w.hot_ok
+        # Teach one local model head via the same confirmation dialog as a desktop user.
+        from PySide6.QtCore import QTimer
+
+        def approve_example():
+            d = app.activeModalWidget()
+            assert d.adaptive()
+            d.save.click()
+
+        sample = "В таверне пора крутить до триплета."
+        w.set_phase("processing")
+        w.result(sample, 1)
+        w.editor.setPlainText(sample.replace("крутить", "роллить"))
+        QTimer.singleShot(50, approve_example)
+        w.learn_btn.click()
+        assert len(w.personal_model.rows) == 1 and not w.rules.rows
+        alt = sample.replace("пора", "можно")
+        w.set_phase("processing")
+        w.result(alt, 1)
+        assert w.editor.toPlainText() == alt.replace("крутить", "роллить")
+        assert w.review.edits[0].kind == "Личное"
+        w.review.flip.click()
+        QTimer.singleShot(50, approve_example)
+        w.learn_btn.click()
+        assert w.corrected(alt, w.active_profile, []) == alt
+        w.navigate(5)
+        w.rule_filter.setCurrentIndex(1)
+        w.rule_search.setText("крутить")
+        assert len(w.rule_model.items) == 1
+        w.drop_rule()
+        assert not w.personal_model.rows
+        w.rule_filter.setCurrentIndex(0)
+        w.rule_search.clear()
+
+        def confirm_demo():
+            app.activeModalWidget().accept()
+            QTimer.singleShot(50, approve_example)
+
+        QTimer.singleShot(40, confirm_demo)
+        w.demo_lesson()
+        assert "роллить" in w.sandbox_output.text()
+        w.use_model.click()
+        assert "роллить" not in w.sandbox_output.text()
+        w.use_model.click()
+        w.drop_rule()
+        w.sandbox.clear()
+        assert not w.personal_model.rows
+        w.navigate(0)
+        w.clear()
+        w.forget()
         # Phrase review, including a non-BMP character and length-changing edits.
         source = "В крайнюю правую позицию поставим титаривендера. Бармин Боб предлагает драконов."
         fixed = source.replace("титаривендера", "Тита Ривендера").replace("Бармин", "Бармен")

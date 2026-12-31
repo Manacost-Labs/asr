@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import adaptive
 import catalog
 import context_lm
 import native
@@ -56,6 +57,7 @@ from engine import (
 from learning import Rules, proposals
 from mic_test import MicTest
 from studio import RecordButton, Signal, Transcript
+from training_ui import Badge, LessonDialog, ModelBanner
 from ui import (
     ACCENT,
     DIM,
@@ -169,6 +171,9 @@ class Window(QMainWindow):
         self.dark = self.prefs.value("dark", False, type=bool)
         apply_theme(QApplication.instance(), self.dark)
         self.personal = personal
+        self.personal_model = adaptive.PersonalModel(personal.with_name("personal_model.json"))
+        self.accepted = []
+        self.training_profile = FULL
         self.rules = Rules(personal.with_name("corrections.json"))
         self.applied = []
         self.baseline = ""
@@ -207,7 +212,7 @@ class Window(QMainWindow):
         brand.addWidget(logo)
         title = box(None, False, 0, 1)
         title.addWidget(label("Manacost", "logo"))
-        title.addWidget(label("Voice  /  0.8", "muted"))
+        title.addWidget(label("Voice  /  0.9", "muted"))
         brand.addLayout(title, 1)
         left.addLayout(brand)
         left.addSpacing(24)
@@ -330,6 +335,7 @@ class Window(QMainWindow):
         if not hasattr(self, "cardbody"):
             return
         compact = self.height() < 730
+        self.model_link.setVisible(self.width() >= 1110 and self.profile.currentText() in (FULL, BG))
         self.area.setSpacing(9 if compact else 16)
         self.area.setContentsMargins(
             26 if compact else 30, 12 if compact else 23, 26 if compact else 30, 9 if compact else 17
@@ -354,6 +360,8 @@ class Window(QMainWindow):
         self.privacy.setPixmap(icon("local", DIM).pixmap(17, 17))
         self.wave.update()
         self.review.render()
+        self.empty_badge.setPixmap(icon("learn", ACCENT, 30).pixmap(30, 30))
+        self.model_mark.setPixmap(icon("spark", ACCENT, 30).pixmap(30, 30))
         for i, b in enumerate(self.nav):
             b.setIcon(icon(GLYPHS[i], ACCENT if b.isChecked() else DIM))
 
@@ -476,6 +484,9 @@ class Window(QMainWindow):
             switches.addWidget(description)
             switches.addSpacing(12)
         switches.addStretch()
+        self.model_link = button(" Личная модель", lambda: self.navigate(5), "learn", "flat", ACCENT)
+        self.model_link.setToolTip("Обучение на примерах и управление личными исправлениями")
+        switches.addWidget(self.model_link)
         self.context_mode = self.choice("context_mode", ["Контекст · Авто", "Подсказки", "Без контекста"])
         self.context_mode.symbol("spark")
         self.context_mode.setFixedSize(184, 34)
@@ -838,81 +849,215 @@ class Window(QMainWindow):
 
     def make_rules(self):
         page = self.page()
-        top = box(None, True)
-        self.use_rules = self.switch("apply_rules", True)
-        self.use_rules.setAccessibleName("Использовать личные замены")
-        top.addWidget(self.use_rules)
-        top.addWidget(label("Применять личные замены", "dim"))
-        top.addStretch()
-        self.rule_count = label("", "mint")
-        top.addWidget(self.rule_count)
-        page.addLayout(top)
-        front = panel()
-        col = box(front, False, 17, 10)
-        col.addWidget(label("Новая замена", "sub"))
-        part = box(None, True)
+        page.setSpacing(12)
+        banner = ModelBanner()
+        banner.setFixedHeight(94)
+        bar = box(banner, True, 20, 12)
+        self.model_mark = label()
+        self.model_mark.setPixmap(icon("spark", ACCENT, 30).pixmap(30, 30))
+        bar.addWidget(self.model_mark)
+        info = box(None, False, 0, 4)
+        info.addWidget(label("Личная модель", "sub"))
+        self.rule_count = label("", "dim")
+        info.addWidget(self.rule_count)
+        bar.addLayout(info)
+        bar.addStretch()
+        self.use_model = self.switch("apply_model", True)
+        self.use_model.setAccessibleName("Применять обучение по контексту")
+        self.use_model.setToolTip(
+            "Использовать подтверждённые примеры в игровых профилях. При отключении данные сохраняются."
+        )
+        bar.addWidget(self.use_model)
+        page.addWidget(banner)
+        main = panel()
+        body = box(main, False, 15, 12)
+        top = box(None, True, 0, 8)
+        self.rule_filter = Combo()
+        self.rule_filter.addItems(["Все правки", "По контексту", "Точные"])
+        self.rule_filter.setAccessibleName("Тип исправления")
+        top.addWidget(self.rule_filter)
+        self.rule_search = QLineEdit()
+        self.rule_search.setPlaceholderText("Найти слово или фразу")
+        self.rule_search.setClearButtonEnabled(True)
+        top.addWidget(self.rule_search, 1)
+        self.add_exact = button(" Замена", lambda: self.toggle_entry(), "plus")
+        self.add_exact.setToolTip("Добавить точную замену во всех профилях с подсказками")
+        top.addWidget(self.add_exact)
+        top.addWidget(button(" Обучить", self.example_dialog, "spark", "primary"))
+        body.addLayout(top)
+        self.entry_box = panel("suggestion")
+        part = box(self.entry_box, True, 8, 8)
         self.before, self.after = QLineEdit(), QLineEdit()
         self.before.setPlaceholderText("Как распознано")
         self.after.setPlaceholderText("Как правильно")
         part.addWidget(self.before, 1)
         part.addWidget(label("→", "mint"))
         part.addWidget(self.after, 1)
-        part.addWidget(button(" Добавить", self.manual, "plus", "primary", "#113a31"))
-        col.addLayout(part)
-        info = label("Или исправьте текст в «Диктовке» и нажмите «Запомнить правки».", "dim")
-        info.setWordWrap(True)
-        col.addWidget(info)
-        page.addWidget(front)
-        back = panel()
-        body = box(back, False, 14)
-        self.rule_search = QLineEdit()
-        self.rule_search.setPlaceholderText("Найти замену")
-        self.rule_search.setClearButtonEnabled(True)
-        self.rule_search.textChanged.connect(self.refresh_rules)
-        body.addWidget(self.rule_search)
-        self.rule_list, self.rule_model = table(["Распознано", "Заменять на"])
+        part.addWidget(button("Добавить", self.manual, None, "primary"))
+        self.after.returnPressed.connect(self.manual)
+        body.addWidget(self.entry_box)
+        self.entry_box.hide()
+        self.rule_list, self.rule_model = table(["Как распознано", "Результат", "Режим", "Примеров"])
+        self.rule_list.setObjectName("training")
+        self.rule_list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.rule_list.setItemDelegateForColumn(2, Badge(self.rule_list))
+        head = self.rule_list.horizontalHeader()
+        for i, width in ((2, 148), (3, 85)):
+            head.setSectionResizeMode(i, QHeaderView.Fixed)
+            head.resizeSection(i, width)
         self.rule_empty = label("", "dim")
         self.rule_empty.setAlignment(Qt.AlignCenter)
-        body.addWidget(self.rule_empty, 1)
+        self.rule_empty.setWordWrap(True)
+        self.empty_training = QWidget()
+        empty = box(self.empty_training, False, 0, 9)
+        empty.addStretch()
+        self.empty_badge = label()
+        self.empty_badge.setPixmap(icon("learn", ACCENT, 30).pixmap(30, 30))
+        empty.addWidget(self.empty_badge, 0, Qt.AlignCenter)
+        empty.addWidget(self.rule_empty)
+        self.show_lesson = button("Попробовать на примере", self.demo_lesson, None, "decide")
+        empty.addWidget(self.show_lesson, 0, Qt.AlignCenter)
+        empty.addStretch()
+        body.addWidget(self.empty_training, 1)
         body.addWidget(self.rule_list, 1)
         foot = box(None, True)
-        foot.addWidget(label("Только на этом устройстве", "muted"))
+        self.use_rules = self.switch("apply_rules", True)
+        self.use_rules.setAccessibleName("Применять точные замены")
+        foot.addWidget(self.use_rules)
+        foot.addWidget(label("Точные замены", "dim"))
         foot.addStretch()
         self.remove_rule = button(" Удалить", self.drop_rule, "trash", "flat")
         foot.addWidget(self.remove_rule)
         body.addLayout(foot)
-        page.addWidget(back, 1)
+        page.addWidget(main, 1)
+        test = panel()
+        col = box(test, False, 16, 9)
+        row = box(None, True)
+        row.addWidget(label("Проверить фразу", "sub"))
+        row.addStretch()
+        self.test_profile = Combo()
+        self.test_profile.addItems([FULL, BG])
+        self.test_profile.setCurrentText(self.profile.currentText())
+        self.test_profile.setAccessibleName("Игровой профиль для проверки и обучения")
+        row.addWidget(self.test_profile)
+        col.addLayout(row)
+        self.sandbox = QLineEdit()
+        self.sandbox.setMaxLength(300)
+        self.sandbox.setPlaceholderText("Введите текст с ошибкой, чтобы увидеть результат")
+        self.sandbox.setClearButtonEnabled(True)
+        col.addWidget(self.sandbox)
+        self.sandbox_output = label("", "mint")
+        self.sandbox_output.setWordWrap(True)
+        self.sandbox_output.setMaximumHeight(42)
+        col.addWidget(self.sandbox_output)
+        page.addWidget(test)
+        self.rule_search.textChanged.connect(self.refresh_rules)
+        self.rule_filter.currentIndexChanged.connect(self.refresh_rules)
+        self.sandbox.textChanged.connect(self.try_example)
+        self.test_profile.currentIndexChanged.connect(self.try_example)
+        self.use_rules.toggled.connect(self.try_example)
+        self.use_model.toggled.connect(self.refresh_rules)
         self.refresh_rules()
 
+    def try_example(self):
+        text = self.sandbox.text().strip()
+        profile = self.test_profile.currentText()
+        if not text:
+            result = "Проверка с автокоррекцией. Введённый текст не сохраняется."
+        else:
+            prior = self.by_rules(text, profile, [])
+            result = self.with_context(prior, profile, preview=True)
+            result = "→   " + result if text != result else "Изменений нет"
+        self.sandbox_output.setText(result)
+        self.sandbox_output.setToolTip(result)
+
+    def toggle_entry(self):
+        self.entry_box.setVisible(self.entry_box.isHidden())
+        if self.entry_box.isVisible():
+            self.before.setFocus()
+
     def refresh_rules(self):
-        key = self.rule_search.text().strip().casefold()
-        self.rule_model.replace([p for p in self.rules.rows if key in " ".join(p).casefold()])
-        self.rule_count.setText(f"{len(self.rules.rows)} из 1 000")
-        found = bool(self.rule_model.items)
-        self.rule_empty.setText("Совпадений нет" if key else "Сохранённые замены появятся здесь.")
-        self.rule_empty.setVisible(not found)
+        query = self.rule_search.text().strip().casefold()
+        filt = self.rule_filter.currentIndex()
+        records = []
+        if filt != 2:
+            for r in self.personal_model.rows:
+                records.append(
+                    (
+                        (
+                            r.before,
+                            r.after if r.before != r.after else "Без изменений",
+                            "Поля сражений" if r.bg else "Hearthstone",
+                            str(r.count),
+                        ),
+                        r,
+                    )
+                )
+        if filt != 1:
+            for a, b in self.rules.rows:
+                records.append(((a, b, "Точная", "—"), None))
+        self.rule_records = [rec for rec in records if query in " ".join(rec[0]).casefold()]
+        self.rule_model.replace([rec[0] for rec in self.rule_records])
+        count = sum(r.count for r in self.personal_model.rows)
+        self.rule_count.setText(
+            self.personal_model.error or f"Примеров   {count}     ·     Точных замен   {len(self.rules.rows)}"
+        )
+        found = bool(self.rule_records)
+        self.rule_empty.setText(
+            "Совпадений нет"
+            if query
+            else "Добавьте пример через «Обучить» или исправьте диктовку\nи нажмите «Запомнить правки»."
+        )
+        self.empty_training.setVisible(not found)
+        self.show_lesson.setVisible(not query)
         self.rule_list.setVisible(found)
         self.remove_rule.setEnabled(found)
         if found:
             self.rule_list.selectRow(0)
+        self.model_link.setText(
+            f" Личная модель  ·  {count}" if self.use_model.isChecked() else " Модель выключена"
+        )
+        self.try_example()
 
     def drop_rule(self):
-        item = self.selected(self.rule_list, self.rule_model, 0)
-        if item:
+        idx = self.rule_list.currentIndex().row()
+        if 0 <= idx < len(self.rule_records):
+            record, lesson = self.rule_records[idx]
             try:
-                self.rules.remove(item)
+                if lesson:
+                    self.personal_model.remove(lesson)
+                else:
+                    self.rules.remove(record[0])
                 self.refresh_rules()
-                self.note.setText("Замена удалена.")
+                self.note.setText("Примеры для этой пары удалены." if lesson else "Замена удалена.")
             except (OSError, ValueError) as exc:
                 self.note.setText(str(exc))
-        else:
-            self.note.setText("Выберите строку для удаления.")
+
+    def demo_lesson(self):
+        self.example_dialog(demo=True)
+
+    def example_dialog(self, checked=False, demo=False):
+        profile = self.test_profile.currentText()
+        dialog = LessonDialog(self, profile)
+        if demo:
+            dialog.source.setText("В таверне пора крутить до триплета.")
+            dialog.target.setText("В таверне пора роллить до триплета.")
+        elif self.sandbox.text():
+            dialog.source.setText(self.sandbox.text())
+            dialog.target.setText(self.sandbox.text())
+            dialog.target.setFocus()
+        if dialog.exec():
+            source = dialog.source.text().strip()
+            if self.confirm_training(source, dialog.target.text().strip(), profile):
+                self.sandbox.setText(source)
+        dialog.deleteLater()
 
     def save_rules(self, pairs):
         if not pairs:
             return False
         try:
             self.rules.add(pairs)
+            self.rule_filter.setCurrentIndex(0)
             self.rule_search.clear()
             self.refresh_rules()
             self.note.setText(
@@ -927,18 +1072,45 @@ class Window(QMainWindow):
         if self.save_rules([(self.before.text(), self.after.text())]):
             self.before.clear()
             self.after.clear()
+            self.entry_box.hide()
+
+    def confirm_training(self, source, edited, profile, applied=(), accepted=()):
+        pairs = proposals(source, edited, applied)
+        if not pairs:
+            self.note.setText("Выберите фразу и замените в ней одно или несколько слов.")
+            return False
+        options = adaptive.lessons(source, edited, accepted, profile == BG) if profile in (FULL, BG) else {}
+        review = Review(self, pairs, options, profile)
+        ok = False
+        if review.exec() and review.selected():
+            if review.adaptive():
+                selected = [options[pair] for pair in review.selected()]
+                try:
+                    self.personal_model.train(selected)
+                    self.rule_filter.setCurrentIndex(0)
+                    self.rule_search.clear()
+                    self.refresh_rules()
+                    self.note.setText(
+                        f"Модель обучена  ·  {profile}  ·  Подтверждено примеров — {len(selected)}."
+                        if self.use_model.isChecked()
+                        else "Пример сохранён. Личная модель выключена в «Исправлениях»."
+                    )
+                    ok = True
+                except (ValueError, OSError) as exc:
+                    self.note.setText(str(exc))
+            else:
+                ok = self.save_rules(review.selected())
+        review.deleteLater()
+        return ok
 
     def learn(self):
-        pairs = proposals(self.baseline, self.editor.toPlainText(), self.applied)
-        if not pairs:
-            self.note.setText("Подходящих замен нет. Можно добавить словосочетание вручную в «Исправлениях».")
-            return
-        review = Review(self, pairs)
-        if review.exec() and self.save_rules(review.selected()):
-            self.applied = review.selected()
+        if self.confirm_training(
+            self.baseline, self.editor.toPlainText(), self.training_profile, self.applied, self.accepted
+        ):
+            self.applied = []
+            self.accepted = []
             self.baseline = self.editor.toPlainText()
             self.counter()
-        review.deleteLater()
 
     def make_keys(self):
         page = self.page()
@@ -1003,6 +1175,13 @@ class Window(QMainWindow):
             self.query.setFocus()
         elif index == 3:
             self.history()
+        elif index == 5:
+            self.test_profile.setCurrentText(self.profile.currentText())
+            self.try_example()
+            self.note.setText(
+                self.personal_model.error
+                or "Примеры обрабатываются на этом устройстве. В модель записываются выбранные пары и числовые признаки."
+            )
 
     def find_card(self):
         self.pick = None
@@ -1132,6 +1311,8 @@ class Window(QMainWindow):
         text = self.selected(self.log, self.logmodel, 2)
         if text:
             self.applied = []
+            self.accepted = []
+            self.training_profile = self.profile.currentText()
             self.baseline = text
             self.raw_text = ""
             self.editor.setPlainText(text)
@@ -1162,6 +1343,9 @@ class Window(QMainWindow):
         editable = bool(n and self.baseline and self.editor.toPlainText() != self.baseline)
         self.check_btn.setEnabled(bool(n) and self.phase == "ready")
         self.learn_btn.setEnabled(editable and self.phase == "ready")
+        style = "decide" if self.learn_btn.isEnabled() else "flat"
+        if self.learn_btn.objectName() != style:
+            change_style(self.learn_btn, style)
 
     def copy_text(self, text):
         if not text:
@@ -1178,6 +1362,7 @@ class Window(QMainWindow):
         self.copy_text(self.editor.toPlainText())
 
     def clear(self):
+        self.accepted = []
         self.applied = []
         self.baseline = ""
         self.raw_text = ""
@@ -1443,6 +1628,7 @@ class Window(QMainWindow):
         self.slang_label.setVisible(gaming)
         self.normalize.setVisible(gaming)
         context = self.profile.currentText() in (BG, FULL)
+        self.model_link.setVisible(self.width() >= 1110 and context)
         self.context_mode.setVisible(context)
         available = context_lm.model() is not None
         self.context_mode.setEnabled(available and self.phase == "ready")
@@ -1613,8 +1799,8 @@ class Window(QMainWindow):
         if self.bubble.isVisible():
             self.bubble.display("Распознаю…")
 
-    def with_context(self, text, profile, edits=None, suggest=False):
-        if profile not in (FULL, BG) or self.context_mode.currentIndex() == 2:
+    def with_context(self, text, profile, edits=None, suggest=False, preview=False):
+        if profile not in (FULL, BG) or (not preview and self.context_mode.currentIndex() == 2):
             return text
         protect = self.personal_text.splitlines()
         if self.use_rules.isChecked():
@@ -1625,9 +1811,10 @@ class Window(QMainWindow):
             names=self.fix_names.isChecked(),
             slang=self.normalize.isChecked(),
             protect=protect,
+            personal=self.personal_model if self.use_model.isChecked() else None,
             edits=edits,
         )
-        return text if suggest or self.context_mode.currentIndex() == 1 else result
+        return text if suggest or (not preview and self.context_mode.currentIndex() == 1) else result
 
     def check_context(self):
         if self.phase != "ready" or not self.check_btn.isVisible() or not self.check_btn.isEnabled():
@@ -1636,7 +1823,16 @@ class Window(QMainWindow):
         if len(text) > 32000:
             self.note.setText("Для проверки вставьте фрагмент до 32 000 символов.")
             return
-        if not (self.normalize.isChecked() or self.fix_names.isChecked()):
+        if not self.baseline:
+            self.training_profile = self.profile.currentText()
+            self.baseline = text
+            self.counter()
+        if not (
+            self.normalize.isChecked()
+            or self.fix_names.isChecked()
+            or self.use_model.isChecked()
+            and self.personal_model.rows
+        ):
             self.note.setText("Включите «Игровой сленг» или исправление названий карт в настройках.")
             return
         edits = []
@@ -1678,6 +1874,15 @@ class Window(QMainWindow):
         self.applied = []
         edits = []
         text = self.corrected(text, self.active_profile, self.applied, edits)
+        self.training_profile = self.active_profile
+        self.accepted = (
+            [
+                context_lm.Edit(e.start + len(prefix), e.end + len(prefix), e.before, e.after, e.kind)
+                for e in edits
+            ]
+            if self.context_mode.currentIndex() == 0
+            else []
+        )
         self.baseline = prefix + text
         self.editor.setPlainText(self.baseline)
         self.review.load(edits, len(prefix), self.context_mode.currentIndex() == 0)

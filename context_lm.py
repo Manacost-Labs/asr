@@ -80,11 +80,16 @@ class LanguageModel:
         if not 0 < self.scale < 1 or not all(math.isfinite(b) for b in self.bias):
             raise ValueError("Invalid LM scale")
 
-    def predict(self, left, right):
+    def encode(self, left, right):
         known = [self.embedding[f] for f in features(left, right) if f in self.embedding]
         if not known:
+            return []
+        return [math.tanh(self.scale * sum(col)) for col in zip(self.offset, *known)]
+
+    def predict(self, left, right):
+        hidden = self.encode(left, right)
+        if not hidden:
             return {k: float(k == "обычное") for k in self.labels}
-        hidden = [math.tanh(self.scale * sum(col)) for col in zip(self.offset, *known)]
         logits = [
             b + self.scale * sum(v * w for v, w in zip(hidden, row))
             for b, row in zip(self.bias, self.outputs)
@@ -107,7 +112,7 @@ def model():
 # Each output is a fixed lexical unit, a catalogue entry or an attested inflection.
 SLANG = {
     "дайвить": {
-        "дайвить": "давить|даивить|доявить|дай вить|девить|дай видь|дайвит|дэйвить",
+        "дайвить": "давить|даявить|даевить|дай выть|даивить|доявить|дай вить|девить|дай видь|дайвит|дэйвить",
         "дайвим": "давим|дай вим|дойвим|девим",
         "дайвлю": "давлю|дай влю",
         "дайвнуть": "дай внуть|давнуть",
@@ -151,6 +156,25 @@ SLANG = {
     "муллиган": {"муллиган": "мулиган|мулли ган|малиган"},
     "летал": {"летал": "литал|ли тал"},
     "ремувал": {"ремувал": "ремовал|ре мувал|ремувол"},
+    "хрип": {
+        f"предсмертн{a} хрип{b}": f"предсмертн{a} крип{b}|пред смертн{a} хрип{b}|предсмертн{a} грип{b}"
+        for a, b in (("ый", ""), ("ым", "ом"), ("ого", "а"), ("ые", "ы"), ("ых", "ов"), ("ыми", "ами"))
+    },
+    "ресурсы": {
+        "реролл": "ре ролл|ре рол|рерол",
+        "рероллить": "реролить|ре ролить|ре роллить",
+        "дискавер": "дис кавер|дисковер|диска вер",
+        "топдек": "топ дек|топ дэк",
+        "муллигане": "мулигане|мулли гане",
+        "ремувала": "ремовала|ре мувала",
+        "винрейтом": "вин рейтом|вин рейдам",
+        "баффами": "бафами|баф ами",
+        "баффы": "бафы|ба фы",
+        "зафризил": "за фризил|зафрезил",
+        "скейлить": "скелить|скилить|скей лить",
+        "триплетов": "три плетов|трипледов",
+        "триплетом": "три плетом|трипледом",
+    },
     "винрейт": {"винрейт": "вин рейт|вин рейд|винрейд"},
 }
 CARD_LABELS = {"карта", "бранн", "боб", "рагнарос", "ривендер", "лирой", "сильвана"}
@@ -170,6 +194,32 @@ FORMS = {
     "Сир Денатрий": "карта",
     "Йогг-Сарон": "карта",
     "Алекстраза": "карта",
+    **dict.fromkeys(
+        (
+            "Кел'Тузад",
+            "К'Тун",
+            "Н'Зот",
+            "Вол'джин",
+            "Гул'дан",
+            "Кил'джеден",
+            "Калесгос",
+            "Миллхаус Манашторм",
+            "Эдвин ван Клиф",
+            "Рено Джексон",
+            "Галакронд",
+            "Магни Бронзобород",
+            "Доктор Бум",
+            "Лотхиб",
+            "Синдрагоса",
+            "Куртрус",
+            "Иллидан",
+            "Смертокрыл",
+            "Лоскутик",
+            "Медив",
+            "Зефрис Великий",
+        ),
+        "карта",
+    ),
 }
 
 
@@ -185,7 +235,10 @@ def inflected(name):
             ("ой", "ой"),
         ):
             yield first + x + " Ветрокрыл" + y
-    elif name == "Алекстраза":
+    elif name == "Зефрис Великий":
+        for end in ("а Великого", "у Великому", "ом Великим", "е Великом"):
+            yield "Зефрис" + end
+    elif name in ("Алекстраза", "Синдрагоса"):
         for end in ("у", "ы", "е", "ой"):
             yield name[:-1] + end
     elif name == "Йогг-Сарон":
@@ -195,7 +248,9 @@ def inflected(name):
         for i in range(4):
             parts = []
             for word in name.split():
-                if word.endswith("й"):
+                if word in ("ван", "Рено", "Магни"):
+                    parts.append(word)
+                elif word.endswith("й"):
                     parts.append(word[:-1] + ("я", "ю", "ем", "и" if word.endswith("ий") else "е")[i])
                 else:
                     parts.append(word + ("а", "у", "ом", "е")[i])
@@ -230,6 +285,7 @@ def joined(text):
 @lru_cache(maxsize=1)
 def vocabulary():
     catalog.literal_index()
+    special_names()
     catalogue = {}
     for ru, _, _, group in catalog.rows():
         catalogue[ru] = catalogue.get(ru, False) or group == "battlegrounds"
@@ -251,7 +307,12 @@ def vocabulary():
     for label, terms in SLANG.items():
         for term, aliases in terms.items():
             for alias in aliases.split("|"):
-                slang[alias] = Entry(term, label, label not in {"муллиган", "винрейт", "ремувал", "летал"})
+                slang[alias] = Entry(
+                    term,
+                    label,
+                    label not in {"муллиган", "винрейт", "ремувал", "летал"}
+                    and term not in {"топдек", "муллигане", "ремувала", "винрейтом"},
+                )
     return index, known, slang
 
 
@@ -264,7 +325,6 @@ LOCK = NEGATIONS | {
     "а",
     "в",
     "на",
-    "к",
     "или",
     "у",
     "за",
@@ -284,17 +344,95 @@ LOCK = NEGATIONS | {
 }
 LINK = re.compile(r"@|://|www\.|[/\\]|_", re.I)
 GAME = re.compile(
-    r"^(?:таверн|раскоп|руке$|ман[ауые]|урон|клич|хрип|карт[уыае]|колод|лобби|мурлок|мувлок|провокац|соперник|противни|заклинан|триплет|ролл|бафф|геро[йяею]|дракон|звер[ией]|существ|тир[аеуы]?$|механи[зк]|пират|сборк|стат[ыа]|нежит|элементал|фриз|броню|летал|щито|мага$|друид|жрец|воин|токен|муллиган|шестерк|пятерк|четверк|апн|разыгр|золот|монет|бг$|трипл|полях|хар[т]?стоун)"
+    r"^(?:таверн|оппонент|композиц|предсмертн|раскоп|руке$|ман[ауые]|урон|клич|хрип|карт[уыае]|колод|лобби|мурлок|мувлок|провокац|соперник|противни|заклинан|триплет|ролл|бафф|геро[йяею]|дракон|звер[иеяюь]|существ|тир[аеуы]?$|механи[зк]|пират|сборк|стат[ыа]|нежит|элементал|фриз|броню|летал|щито|мага$|друид|жрец|воин|токен|муллиган|шестерк|пятерк|четверк|апн|разыгр|золот|монет|бг$|трипл|полях|хар[т]?стоун)"
 )
 STRONG_ACTION = re.compile(
     r"^(?:постави|выстав|добави|позиц|предлага|купил|продай|раскоп|поставь|ищем|атаку|удваива|повторя|скопир|возьм|призыв|добир|продат|сыгра)"
 )
 
 
-def names_for(original, bg, index, known):
+# Unambiguous spoken forms for hard names. This second index also handles
+# apostrophes, soft signs, split/merged words and inflected forms.
+VARIANTS = {
+    "Бармен Боб": ("бармин боб", "бармин буб", "бармин буп", "бармен буб", "бармэн боп", "бармен боп"),
+    "Тит Ривендер": ("тит ривендер", "тит ревендер", "тит ривэндер", "тит ривендр"),
+    "Бранн Бронзобород": ("бран бронзабород", "бран бранзобород", "бран бронза бород"),
+    "Зиллиакс": ("зилиакс", "зилиекс", "зилеакс", "зельекс", "зелекс", "зеликс"),
+    "Йогг-Сарон": ("йог сарон", "йок сарон", "йог сорен", "йог сорон"),
+    "Кел'Тузад": ("кель тузад", "кел тузат", "кел ту зад", "кель тузат"),
+    "Кил'джеден": ("кил джеден", "кил джедэн", "кил джейден", "кил джедин"),
+    "Миллхаус Манашторм": ("милхаус манашторм", "мил хаус мана шторм", "милхаус монашторм"),
+    "Калесгос": ("калес гос", "калесгоз", "колесгос", "калес гас"),
+    "Дрыжеглот": ("дрыже глот", "дрыжи глот", "дрыжиглод"),
+    "Лирой Дженкинс": ("лерой джейкинс", "лерой дженкинс", "лирой дженкинз"),
+    "Рагнарос": ("рагнарос", "рогнарос", "рагнарас", "рогнарас", "рагнароз"),
+    "Н'Зот": ("эн зот", "эн зод", "нзод"),
+    "К'Тун": ("ка тун", "катун"),
+    "Гул'дан": ("гуль дан", "гул дан"),
+    "Вол'джин": ("вольджин", "вол джин"),
+    "Сир Денатрий": ("сир динатрий", "сэр денатрий", "сир денатри"),
+    "Рено Джексон": ("рено джэксон", "рена джексон"),
+    "Алекстраза": ("алекс траза", "алекстразза"),
+    "Сильвана Ветрокрылая": ("сильвана ветра крылая", "силвана ветрокрылая"),
+}
+
+
+def speech_key(text):
+    return re.sub(r"(.)\1+", r"\1", joined(text).replace("ь", ""))
+
+
+@lru_cache(maxsize=1)
+def special_names():
+    out = defaultdict(set)
+    groups = defaultdict(set)
+    for ru, _, _, group in catalog.rows():
+        groups[ru].add(group)
+    for name, label in FORMS.items():
+        if name not in groups:
+            continue
+        targets = list(inflected(name))
+        for raw in (name, *VARIANTS.get(name, ())):
+            forms = (
+                inflected(raw)
+                if raw == name or len(raw.split()) == len(name.split()) and not name.endswith(("а", "ий"))
+                else [raw]
+            )
+            for src, dst in zip(forms, targets):
+                out[speech_key(src)].add(Entry(dst, label, "battlegrounds" in groups[name]))
+    return {k: next(iter(rows)) for k, rows in out.items() if len(rows) == 1}
+
+
+def names_for(original, bg, index, known, right=()):
     if catalog.normalize(original) in known:
         return []
     raw = joined(original)
+    # A fused first name can falsely acquire an oblique ending. Require nominative agreement.
+    if right and right[0] in ("так", "очень", "всегда", "сейчас", "снова", "опять"):
+        right = right[1:]
+    if right and right[0] in (
+        "важен",
+        "нужен",
+        "стоит",
+        "дает",
+        "удваивает",
+        "повторяет",
+        "усиливает",
+        "промахнулся",
+        "ударил",
+        "попал",
+        "бьет",
+        "наносит",
+        "атакует",
+    ):
+        raw = {
+            "титривендера": "титривендер",
+            "титревендера": "титривендер",
+            "рогнара": "рагнарос",
+            "рагнара": "рагнарос",
+        }.get(raw, raw)
+    special = special_names().get(speech_key(raw))
+    if special and (not bg or special.bg) and special.text.casefold() != original.casefold():
+        return [special]
     if not 6 <= len(raw) <= 48:
         return []
     ph = catalog.sound(raw)
@@ -336,7 +474,7 @@ def names_for(original, bg, index, known):
     return result
 
 
-def decide(lm, candidates, left, right):
+def decide(lm, candidates, left, right, original=""):
     context = left + right
     game = any(GAME.match(w) for w in context)
     action = any(STRONG_ACTION.match(w) for w in context)
@@ -361,6 +499,14 @@ def decide(lm, candidates, left, right):
             "пациента",
             "рычаг",
             "родителей",
+            "школе",
+            "уроке",
+            "экзамен",
+            "оценку",
+            "учеников",
+            "ученика",
+            "студента",
+            "учителя",
             "концерт",
             "адрес",
         }
@@ -368,6 +514,28 @@ def decide(lm, candidates, left, right):
     ):
         return None
     scores = lm.predict(left, right)
+    if scores["обычное"] > 0.65:
+        return None
+    if game and len(candidates) == 1:
+        candidate = candidates[0]
+        if candidate.label in CARD_LABELS and (
+            special_names().get(speech_key(original)) == candidate
+            or candidate.label in ("ривендер", "рагнарос")
+            and joined(original) in {"титривендера", "титревендера", "рогнара", "рагнара"}
+        ):
+            return candidate
+        if candidate.label in {
+            "хрип",
+            "ресурсы",
+            "скейлинг",
+            "баффать",
+            "мурлок",
+            "клич",
+            "винрейт",
+            "муллиган",
+            "триплет",
+        }:
+            return candidate
     if scores["обычное"] > 0.15:
         return None
     choices = []
@@ -383,7 +551,7 @@ def decide(lm, candidates, left, right):
         else:
             if not game:
                 continue
-            value = scores[target]
+            value = scores.get(target, 0)
             if value < 0.22:
                 continue
         choices.append((value, candidate))
@@ -393,12 +561,14 @@ def decide(lm, candidates, left, right):
     return choices[0][1]
 
 
-def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None):
+def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None, personal=None):
     """Apply non-overlapping alternatives once. Edits use output-space code point offsets."""
+    if personal and not personal.rows:
+        personal = None
     if len(text) > 32000:
         return text
     lm = model()
-    if lm is None or not (names or slang) or not text:
+    if lm is None or not (names or slang or personal) or not text:
         return text
     index, known, aliases = vocabulary()
     # Match personal phrases before generating candidates, including mixed-language terms.
@@ -407,7 +577,8 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None):
         normalized = key(term)
         if normalized:
             locked[normalized.split()[0]].add(normalized)
-    reserved = catalog.literal_starts(text)
+    literal = catalog.literal_starts(text)
+    reserved = set()
     if locked:
         parts = list(re.finditer(r"[\w’'-]+", text))
         for i, part in enumerate(parts):
@@ -424,45 +595,74 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None):
     for sentence in BOUNDARY.finditer(text):
         tokens = list(TOKEN.finditer(text, *sentence.span()))
         words = [m[0].casefold().replace("ё", "е") for m in tokens]
-        if len(tokens) < 2 or not any(GAME.match(w) or STRONG_ACTION.match(w) for w in words):
+        if len(tokens) < 2 or not any(
+            GAME.match(w) or STRONG_ACTION.match(w) or personal and w in personal.starts for w in words
+        ):
             continue
         blocked = {i for i, t in enumerate(tokens) if t.start() in reserved}
         for i, tok in enumerate(tokens):
             a = tok.start()
-            if a < cursor or i in blocked or words[i] in LOCK:
+            if a < cursor or i in blocked:
                 continue
-            if len(words[i]) < 2:
+            custom = personal and words[i] in personal.starts
+            if not custom and (words[i] in LOCK or len(words[i]) < 2 and words[i] not in ("н", "к")):
                 continue
-            for j in range(min(len(tokens), i + 3), i, -1):
+            for j in range(min(len(tokens), i + (7 if custom else 4)), i, -1):
                 b = tokens[j - 1].end()
-                if b - a > 56 or any(k in blocked or words[k] in LOCK for k in range(i, j)):
+                if b - a > 80 or any(k in blocked for k in range(i, j)):
                     continue
                 original = text[a:b]
                 if not re.fullmatch(r"[а-яё]+(?:[ -][а-яё]+)*", original, re.I):
-                    continue
-                alias = aliases.get(" ".join(words[i:j])) if slang else None
-                if alias and bg and not alias.bg:
-                    alias = None
-                candidates = [alias] if alias else names_for(original, bg, index, known) if names else []
-                if not candidates:
                     continue
                 while link and link.end() <= a:
                     link = next(links, None)
                 if link and link.start() < b:
                     continue
-                chosen = decide(lm, candidates, words[max(0, i - WINDOW) : i], words[j : j + WINDOW])
-                if not chosen:
-                    continue
-                value = chosen.text
-                if alias and original[0].isupper() and (i == 0 or not original.isupper()):
-                    value = value.capitalize()
+                left, right = words[max(0, i - WINDOW) : i], words[j : j + WINDOW]
+                value = personal.predict(original, left, right, bg) if custom else None
+                kind = "Личное"
+                if not value:
+                    if j - i > 4 or any(w in LOCK for w in words[i:j]):
+                        continue
+                    if any(w in ("к", "н") for w in words[i:j]) and not (
+                        j == i + 2
+                        and words[i] in ("к", "н")
+                        and re.fullmatch("тун(а|у|ом|е)?|зот(а|у|ом|е)?", words[i + 1])
+                    ):
+                        continue
+                    alias = aliases.get(" ".join(words[i:j])) if slang else None
+                    if alias and bg and not alias.bg:
+                        alias = None
+                    if any(t.start() in literal for t in tokens[i:j]):
+                        # Never change a valid part of a title. Allow a longer known name
+                        # only when every protected word would stay in its original position.
+                        exact = special_names().get(speech_key(original)) if names and not alias else None
+                        expected = TOKEN.findall(exact.text.casefold()) if exact else []
+                        if len(expected) != j - i or any(
+                            t.start() in literal and expected[k] != words[i + k]
+                            for k, t in enumerate(tokens[i:j])
+                        ):
+                            continue
+                    candidates = (
+                        [alias] if alias else names_for(original, bg, index, known, right) if names else []
+                    )
+                    if not candidates:
+                        continue
+                    chosen = decide(lm, candidates, left, right, original)
+                    if not chosen:
+                        continue
+                    value = chosen.text
+                    kind = "Сленг" if alias else "Карта"
+                    if alias and i == 0 and original[0].isupper():
+                        value = value.capitalize()
+                if value == original:
+                    # An explicit lesson kept this whole phrase unchanged.
+                    out.append(text[cursor:b])
+                    cursor = b
+                    break
                 out.extend((text[cursor:a], value))
                 if edits is not None:
-                    edits.append(
-                        Edit(
-                            a + shift, a + shift + len(value), original, value, "Сленг" if alias else "Карта"
-                        )
-                    )
+                    edits.append(Edit(a + shift, a + shift + len(value), original, value, kind))
                 shift += len(value) - len(original)
                 cursor = b
                 break

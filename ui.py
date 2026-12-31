@@ -364,6 +364,7 @@ QFrame#panel, QFrame#record {background:@surface;border:1px solid @stroke;border
 QFrame#suggestion {background:@field;border:1px solid @line;border-radius:11px;}
 QLabel#fraction, QLabel#category {color:@dim;font-size:12px;font-weight:600;}
 QLabel#category {background:@tint;color:@accent;border-radius:6px;padding:4px 8px;}
+QLabel#personalTag {background:@okbg;color:@ok;border-radius:6px;padding:4px 8px;font-size:12px;font-weight:600;}
 QLabel#oldPhrase {color:@dim;font-size:14px;}
 QLabel#newPhrase {color:@accent;font-size:14px;font-weight:600;}
 QPushButton#step, QPushButton#decide {background:transparent;border:0;border-radius:7px;padding:2px;}
@@ -421,6 +422,9 @@ QLineEdit,QPlainTextEdit,QTextBrowser#testReport {background:@surface;border:1px
 QPlainTextEdit {font-size:16px;}
 QPlainTextEdit#editor {background:transparent;border:none;padding:4px 1px;font-size:18px;}
 QTableView {background:@surface;gridline-color:@line;border:none;selection-background-color:@tint;selection-color:@accent;outline:0;}
+QTableView#training::item:selected {color:@text;background:@tint;}
+QTableView#training::item:hover:!selected {background:@hover;}
+QTableView#training {selection-background-color:@tint;selection-color:@text;}
 QTableView::item {padding-left:6px;border-bottom:1px solid @line;}
 QHeaderView::section {background:@field;color:@dim;padding:11px 6px;border:none;font-size:12px;font-weight:600;}
 QScrollBar:vertical {background:transparent;width:8px;} QScrollBar::handle:vertical {background:@off;min-height:32px;border-radius:4px;}
