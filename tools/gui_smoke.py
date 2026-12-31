@@ -502,6 +502,18 @@ def check():
         polished = "Я думаю, что надо апнуть таверну на шестом ходу."
         w.show_polish_example()
         assert polished in w.sandbox_output.text()
+        assert w.meaning.isChecked()
+        w.show_meaning_example()
+        new_plan = w.sandbox.text()
+        expected = "Ребят, сначала ставим Тита Ривендера, а потом Бранна Бронзоборода."
+        assert expected in w.sandbox_output.text(), w.sandbox_output.text()
+        assert w.corrected(new_plan, PLAIN, []) == new_plan
+        w.meaning.setChecked(False)
+        assert "наоборот" in w.corrected(new_plan, w.profile.currentText(), [])
+        w.meaning.setChecked(True)
+        w.sandbox.setText("свой текст")
+        w.show_meaning_example()
+        assert w.sandbox.text() == "свой текст"
         w.navigate(0)
         w.backend.events.put(("sleep", None))
         w.poll()
@@ -517,6 +529,10 @@ def check():
         assert w.native.typed[-1] == (45, polished) and w.raw_text == raw
         assert w.session[0][2] == polished and w.compare_btn.isVisible()
         assert w.corrected(raw, PLAIN, []) == raw
+        w.set_phase("processing")
+        w.target = 45
+        w.result(new_plan)
+        assert w.native.typed[-1] == (45, expected) and w.raw_text == new_plan
         w.autopunct.setChecked(False)
         w.repairs.setChecked(False)
         assert w.corrected("мы мы дома", w.active_profile, []) == "мы мы дома"

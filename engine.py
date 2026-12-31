@@ -320,6 +320,10 @@ def bundle_check():
     import dictation_edit
 
     assert dictation_edit.polish("почему мы мы не апаем таверну") == "Почему мы не апаем таверну?"
+    assert (
+        dictation_edit.polish("сначала роллим потом апаем таверну стоп наоборот")
+        == "Сначала апаем таверну, потом роллим."
+    )
     assert context_lm.model()
     assert context_lm.correct("Бармин Боб предлагает драконов.") == "Бармен Боб предлагает драконов."
     assert miniaudio.CaptureDevice

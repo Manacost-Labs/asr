@@ -182,6 +182,16 @@ def punctuation(line, protected):
                     cursor = tokens[i - 1].end()
                     begin = i
                     continue
+                if (
+                    i == 1
+                    and words[0] in {"ребят", "короче"}
+                    and b in {"сначала", "давай", "давайте", "мы", "я", "надо", "нам"}
+                    and tokens[0].start() not in protected
+                ):
+                    out.append(line[cursor : tokens[0].end()] + ",")
+                    cursor = tokens[0].end()
+                    returned = True
+                    continue
                 if b == "пожалуйста" and words[i - 1] == "и":
                     continue
                 please = words[i - 1] == "пожалуйста" or b == "пожалуйста"
@@ -207,6 +217,7 @@ def punctuation(line, protected):
                     )
                     and i + 1 < len(words)
                     and b in TRANSITION | QUESTION
+                    and words[i - 1] not in {"и", "а", "но", "что", "чтобы", "или", "если", "когда"}
                     and words[i - 1] not in REPORT
                     and predict("break", features)
                 ):

@@ -184,7 +184,7 @@ class Window(QMainWindow):
         brand.addWidget(logo)
         title = box(None, False, 0, 1)
         title.addWidget(label("Manacost", "logo"))
-        title.addWidget(label("Voice   ·   0.12", "muted"))
+        title.addWidget(label("Voice   ·   0.13", "muted"))
         brand.addLayout(title, 1)
         left.addLayout(brand)
         left.addSpacing(24)
@@ -828,6 +828,13 @@ class Window(QMainWindow):
             self.repairs,
             button("Пример", self.show_polish_example, None, "decide"),
         )
+        self.meaning = self.switch("semantic", True)
+        entry(
+            "Смысловые правки",
+            "Учитывать смену плана и переставлять действия после «стоп, наоборот». Исходная фраза доступна в «Сравнить».",
+            self.meaning,
+            button("Пример", self.show_meaning_example, None, "decide"),
+        )
         self.economy = self.switch("economy", True)
         self.economy.toggled.connect(self.update_economy)
         self.update_economy()
@@ -1045,10 +1052,18 @@ class Window(QMainWindow):
         self.use_model.toggled.connect(self.refresh_rules)
         self.refresh_rules()
 
+    def show_meaning_example(self):
+        self.show_sample("Ребят, сначала ставим Бранна Бронзоборода, а потом Тита Ривендера, стоп, наоборот")
+
     def show_polish_example(self):
+        self.show_sample("эээ я я думаю что надо апнуть таверну на пятом нет на шестом ходу")
+
+    def show_sample(self, text):
         self.navigate(5)
-        if not self.sandbox.text():
-            self.sandbox.setText("эээ я я думаю что надо апнуть таверну на пятом нет на шестом ходу")
+        if not self.sandbox.text() or self.sandbox.text() == getattr(self, "_last_demo", None):
+            self._last_demo = text
+            self.sandbox.setText(text)
+        self.try_example()
         self.sandbox.setFocus()
         self.sandbox.selectAll()
 
@@ -2008,6 +2023,7 @@ class Window(QMainWindow):
                 personal=protected,
                 punctuate=self.autopunct.isChecked(),
                 repairs=self.repairs.isChecked(),
+                meaning=self.meaning.isChecked(),
             )
         return text
 

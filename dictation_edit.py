@@ -6,6 +6,7 @@ from functools import lru_cache
 
 import catalog
 import context_lm
+import semantic
 from learning import NEGATIONS
 from punctuate import WORD, model, predict, punctuation
 
@@ -48,6 +49,10 @@ def category(value, gaming):
     if gaming and (value in forms() or (len(value.split()) >= 2 and value in catalog.literal_index()[1])):
         return "card"
     return None
+
+
+def card_name(value):
+    return category(value, True) == "card"
 
 
 def locks(line, tokens, gaming, personal):
@@ -218,8 +223,8 @@ def deduplicate(line, tokens, protected):
     return "".join(parts)
 
 
-def polish(text, *, gaming=True, personal=(), punctuate=True, repairs=True):
-    if not (punctuate or repairs) or not text.strip():
+def polish(text, *, gaming=True, personal=(), punctuate=True, repairs=True, meaning=True):
+    if not (punctuate or repairs or meaning) or not text.strip():
         return text
     custom = defaultdict(lambda: defaultdict(set))
     for value in personal:
@@ -233,6 +238,14 @@ def polish(text, *, gaming=True, personal=(), punctuate=True, repairs=True):
             result.append(line)
             continue
         protected, quoted = locks(line, tokens, gaming, custom)
+        if meaning:
+            for _ in range(3):
+                fixed = semantic.revise(line, tokens, protected, quoted, card_name if gaming else None)
+                if fixed == line:
+                    break
+                line = fixed
+                tokens = list(WORD.finditer(line))
+                protected, quoted = locks(line, tokens, gaming, custom)
         if repairs:
             if CUE.search(line):
                 fixed = repair(line, tokens, quoted, gaming)
