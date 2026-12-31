@@ -120,7 +120,7 @@ SLANG = {
     },
     "роллить": {
         "роллить": "ролить|ролли ть|рол лить|ралить",
-        "роллим": "ролим|ролем|роллем",
+        "роллим": "ролим|роллем",
         "роллю": "ролю|рол лю",
     },
     "фризить": {
@@ -131,16 +131,16 @@ SLANG = {
     },
     "триплет": {
         "триплет": "три плет|три плед|триплэд|триплед|триплэт",
-        "триплета": "три плета|триплетаа|трипледа",
+        "триплета": "три плета|трипледа",
         "триплеты": "три плеты|триплэты",
     },
     "баффать": {
-        "баффать": "бафать|баф ать|бацать|бафф ать",
-        "баффаем": "бафаем|бафаемм|бфм",
+        "баффать": "бафать|баф ать|бафф ать",
+        "баффаем": "бафаем",
         "баффнуть": "бафнуть|баф нуть",
     },
     "скейлинг": {
-        "скейлинг": "скелинг|скиллинг|скилинг|скей линк|скейлингг|скеллинг",
+        "скейлинг": "скелинг|скиллинг|скилинг|скей линк|скеллинг",
         "скейлинга": "скилинга|скиллинга|скей линга",
     },
     "мурлок": {"мурлоков": "мувлоков|мурлаков|мур локов", "мурлок": "мувлок|мурлак|мур лок"},
@@ -149,7 +149,7 @@ SLANG = {
         "боевой клич": "боевой ключ|боевой клик",
     },
     "муллиган": {"муллиган": "мулиган|мулли ган|малиган"},
-    "летал": {"летал": "литал|ли тал|леталъ"},
+    "летал": {"летал": "литал|ли тал"},
     "ремувал": {"ремувал": "ремовал|ре мувал|ремувол"},
     "винрейт": {"винрейт": "вин рейт|вин рейд|винрейд"},
 }
@@ -229,6 +229,7 @@ def joined(text):
 
 @lru_cache(maxsize=1)
 def vocabulary():
+    catalog.literal_index()
     catalogue = {}
     for ru, _, _, group in catalog.rows():
         catalogue[ru] = catalogue.get(ru, False) or group == "battlegrounds"
@@ -304,6 +305,8 @@ def names_for(original, bg, index, known):
     for size in range(len(ph) - limit, len(ph) + limit + 1):
         for other, word, entry in index.get((ph[:3].replace("е", "и"), size), ()):
             if bg and not entry.bg:
+                continue
+            if entry.label == "карта" and len(original.split()) == 1 and raw != word:
                 continue
             if len(entry.text.split()) == 1 and len(original.split()) > 1:
                 continue
@@ -404,7 +407,7 @@ def correct(text, *, bg=False, names=True, slang=True, protect=(), edits=None):
         normalized = key(term)
         if normalized:
             locked[normalized.split()[0]].add(normalized)
-    reserved = set()
+    reserved = catalog.literal_starts(text)
     if locked:
         parts = list(re.finditer(r"[\w’'-]+", text))
         for i, part in enumerate(parts):

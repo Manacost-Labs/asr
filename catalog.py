@@ -160,10 +160,38 @@ def proper_names(category=None):
     return result
 
 
+@lru_cache(maxsize=1)
+def literal_index():
+    """Index complete card titles, including ones unsuitable for fuzzy search."""
+    result = defaultdict(set)
+    for name, *_ in rows():
+        tokens = list(re.finditer(r"\w+", name))
+        if tokens:
+            name = normalize(name[tokens[0].start() : tokens[-1].end()])
+            result[normalize(tokens[0][0])].add((len(tokens), name))
+    return {first: {n for n, _ in entries} for first, entries in result.items()}, {
+        title for entries in result.values() for _, title in entries
+    }
+
+
+def literal_starts(text):
+    """All word starts inside exact catalogue spans. Never replace part of a longer title."""
+    sizes, titles = literal_index()
+    tokens = list(re.finditer(r"\w+", text))
+    keep = set()
+    for i, t in enumerate(tokens):
+        for size in sizes.get(normalize(t[0]), ()):
+            end = i + size
+            if end <= len(tokens) and normalize(text[t.start() : tokens[end - 1].end()]) in titles:
+                keep.update(w.start() for w in tokens[i:end])
+    return keep
+
+
 def restore_names(text, category=None):
     names = proper_names(category)
     text = RIVENDARE.sub(lambda m: restore_inflected(m, names), text)
     parts = list(re.finditer(r"\b[а-яёА-ЯЁ]+\b", text))
+    protected = literal_starts(text)
     start = 0
     out = []
     for i, word in enumerate(parts):
@@ -176,6 +204,12 @@ def restore_names(text, category=None):
             if any(w.group().lower() in {"не", "ни", "нет", "без"} for w in parts[i:end]):
                 continue
             name = names.get(sound(segment))
+            if (
+                name
+                and normalize(segment) != normalize(name)
+                and any(part.start() in protected for part in parts[i:end])
+            ):
+                continue
             if name and len(name.split()) <= end - i:
                 # Final spelling must also be close: no changes based on sound alone.
                 a = re.sub("[ -]", "", name.lower())

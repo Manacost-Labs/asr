@@ -2,6 +2,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import context_lm as lm
+from bg_text import format_bg, format_russian
 
 
 class PhraseModel(TestCase):
@@ -65,6 +66,16 @@ class PhraseModel(TestCase):
         with patch.object(lm.model(), "predict", return_value={"обычное": 0.99}):
             self.assertEqual(lm.correct(card), card)
             self.assertEqual(lm.correct(phrase), phrase)
+
+    def test_keep_all_catalogue_names(self):
+        names = {row[0] for row in lm.catalog.rows()}
+        changed = []
+        for name in sorted(names):
+            phrase = f"В колоду добавил {name}."
+            actual = lm.correct(lm.catalog.restore_names(format_bg(format_russian(phrase))))
+            if lm.catalog.normalize(actual) != lm.catalog.normalize(phrase):
+                changed.append((name, actual))
+        self.assertEqual(changed, [])
 
     def test_positions(self):
         s = "🎤 В колоду добавил Лероя Джейкинса. Бармин Боб предлагает драконов."
