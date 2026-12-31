@@ -19,7 +19,7 @@ const FAR: f32 = 1e9;
 /// Regret budgets in nats, by phrase tier: curated and personal phrases, invented names,
 /// names made of dictionary words.
 #[derive(Clone, Copy, Debug)]
-pub struct Limits { pub base: [f32; 5], pub letter: [f32; 5], pub top: [f32; 5], pub single: f32, pub strange: [f32; 5], pub vowel: f32, pub voice: f32, pub skip: f32, pub lost: f32, pub double: f32, pub gap: f32, pub free: [f32; 5], pub declined: f32, pub real: f32, pub words: Weights }
+pub struct Limits { pub base: [f32; 5], pub letter: [f32; 5], pub top: [f32; 5], pub single: f32, pub strange: [f32; 5], pub vowel: f32, pub voice: f32, pub skip: f32, pub lost: f32, pub double: f32, pub gap: f32, pub free: [f32; 5], pub declined: f32, pub real: f32, pub word: [f32; 2], pub words: Weights }
 
 impl Default for Limits {
     fn default() -> Self {
@@ -27,7 +27,7 @@ impl Default for Limits {
         Self {
             base: [1.0, 0.2, 0.0, 1.5, 3.0], letter: [1.1, 1.3, 0.6, 1.5, 1.0], top: [22.0, 22.0, 7.0, 22.0, 12.0], free: [3.5, 5.0, 5.0, 4.0, 5.0],
             strange: [2.3, 3.0, 1.0, 3.0, 3.0], single: 0.0, declined: 2.0,
-            vowel: 0.8, voice: 5.0, skip: 2.5, lost: 4.5, double: 1.5, gap: 1.0, real: 1.0, words: Weights { known: 4.2, common: 0.7, unknown: 5.0, letter: 5.0, width: 8 },
+            vowel: 0.8, voice: 5.0, skip: 2.5, lost: 4.5, double: 1.5, gap: 1.0, real: 1.0, word: [4.0, 1.4], words: Weights { known: 4.2, common: 0.7, unknown: 5.0, letter: 5.0, width: 8 },
         }
     }
 }
@@ -38,7 +38,7 @@ pub type Row = [f32; RAW_BLANK + 1];
 struct Node { token: u8, first: u32, count: u32, phrase: u32, cap: f32 }
 struct Phrase { text: String, letters: String, budget: f32, strange: f32, plain: bool, curated: bool }
 
-pub struct Lexicon { nodes: Vec<Node>, phrases: Vec<Phrase>, limits: Limits, pub accepted: usize, pub cyrillic: bool }
+pub struct Lexicon { nodes: Vec<Node>, depth: Vec<u8>, phrases: Vec<Phrase>, limits: Limits, pub accepted: usize, pub cyrillic: bool }
 
 #[derive(Clone, Debug)]
 pub struct Piece { pub text: String, pub from: usize, pub to: usize }
@@ -62,7 +62,10 @@ pub fn letters(text: &str) -> Option<String> {
 
 /// Ordinary Russian words with their frequency, see tools/build_forms.py.
 static WORDS: &[u8] = include_bytes!("../data/words_ru.bin");
-pub struct Words { nodes: Vec<Node> }
+/// Pairs of words that players say together more often than the second word alone. For every first word: its number
+/// less the previous one, how many follow, then the number of the second word less the previous one and its frequency.
+static PAIRS: &[u8] = include_bytes!("../data/pairs_ru.bin");
+pub struct Words { nodes: Vec<Node>, pairs: HashMap<(u32, u32), u8, Fast> }
 
 impl Words {
     pub fn get() -> &'static Self {
@@ -79,9 +82,43 @@ impl Words {
                 entries.push((word.iter().map(|l| l + first).collect(), WORDS[at] as u32 - 128));
                 at += 1;
             }
-            entries.sort();
-            Self { nodes: trie(&entries, |_| 0.0) }
+            // Numbers are places in the sorted file. The letters of the head follow the alphabet too.
+            let nodes = trie(&entries, |_| 0.0);
+            let mut at = 0;
+            let mut number = || {
+                let (mut n, mut shift) = (0u32, 0);
+                loop {
+                    let b = PAIRS[at];
+                    at += 1;
+                    n |= ((b & 127) as u32) << shift;
+                    shift += 7;
+                    if b < 128 { return n; }
+                }
+            };
+            let mut words = Self { nodes, pairs: HashMap::default() };
+            let mut first = 0;
+            for _ in 0..number() {
+                first += number();
+                let a = words.node(&entries[first as usize].0);
+                let mut second = 0;
+                for _ in 0..number() {
+                    second += number();
+                    let b = words.node(&entries[second as usize].0);
+                    words.pairs.insert((a, b), number() as u8);
+                }
+            }
+            words
         })
+    }
+
+    /// The node of a whole word, 0 when there is none.
+    fn node(&self, word: &[u8]) -> u32 {
+        word.iter().try_fold(0, |n, &k| self.step(n, k)).filter(|&n| self.frequency(n).is_some()).unwrap_or(0)
+    }
+
+    /// Like `frequency`, for the word after another one. Zero when the pair is not known.
+    pub fn after(&self, first: u32, second: u32) -> f32 {
+        self.pairs.get(&(first, second)).map_or(0.0, |&f| f as f32 / 10.0)
     }
 
     pub fn step(&self, node: u32, token: u8) -> Option<u32> {
@@ -96,13 +133,8 @@ impl Words {
 }
 
 fn ordinary(word: &str) -> bool {
-    let words = Words::get();
-    let mut node = 0;
-    for c in word.chars() {
-        let Some(next) = RAW.iter().position(|&r| r == c).and_then(|k| words.step(node, k as u8)) else { return false };
-        node = next;
-    }
-    words.frequency(node).is_some()
+    let letters: Option<Vec<u8>> = word.chars().map(|c| RAW.iter().position(|&r| r == c).map(|k| k as u8)).collect();
+    letters.is_some_and(|l| Words::get().node(&l) != 0)
 }
 
 /// Breadth first, so that the children of a node are adjacent. `entries` are sorted.
@@ -134,7 +166,7 @@ fn token(c: char) -> u8 { RAW.iter().position(|&r| r == c).expect("letters() kee
 
 impl Lexicon {
     /// One phrase per line. A leading tab marks a card name, two tabs mark a name of common words,
-    /// three and four are the same for cards of the current game. A trailing tab marks a declined form.
+    /// three and four are the same for the current game. A trailing tab marks a declined form.
     pub fn new(hints: &str, limits: Limits) -> Self {
         let mut entries: HashMap<Vec<u8>, u32> = HashMap::new();
         let mut phrases = Vec::new();
@@ -144,8 +176,9 @@ impl Lexicon {
             let tier = line.bytes().take_while(|&b| b == b'\t').count().min(4);
             cyrillic |= tier > 0;
             accepted += 1;
-            let text = line.trim();
-            let Some(plain) = letters(text) else { continue };
+            // An abbreviation comes with its sound: «ОТК=отэка».
+            let (text, sound) = line.trim().split_once('=').unwrap_or((line.trim(), line.trim()));
+            let Some(plain) = letters(sound) else { continue };
             let sequence: Vec<u8> = plain.chars().map(token).collect();
             // «Нееет» would otherwise sound like every «нет».
             if sequence.windows(3).any(|w| w[0] == w[1] && w[1] == w[2]) { continue; }
@@ -163,7 +196,19 @@ impl Lexicon {
         let mut sorted: Vec<_> = entries.into_iter().collect();
         sorted.sort();
         let nodes = trie(&sorted, |p| { let p: &Phrase = &phrases[p as usize]; p.budget + p.strange });
-        Self { nodes, phrases, limits, accepted, cyrillic }
+        // Letters since the last space.
+        let mut depth = vec![0u8; nodes.len()];
+        for i in 0..nodes.len() {
+            for child in children(&nodes, i as u32) {
+                depth[child as usize] = if nodes[child as usize].token as usize == SPACE { 0 } else { depth[i].saturating_add(1) };
+            }
+        }
+        Self { nodes, depth, phrases, limits, accepted, cyrillic }
+    }
+
+    /// The regret of a phrase must not gather in one word: every «Хрономальная ...» would fit any short word.
+    fn clear(&self, node: u32, word: f32) -> bool {
+        word <= self.limits.word[0] + self.limits.word[1] * self.depth[node as usize] as f32
     }
 
     fn limit(&self, phrase: u32) -> f32 {
@@ -188,11 +233,11 @@ impl Lexicon {
     fn find(&self, costs: &[Row], chars: &[(char, usize)]) -> Vec<(u32, usize, usize)> {
         if self.phrases.is_empty() { return Vec::new(); }
         let sounds = confusions(self.limits);
-        // State: node * 2 + (last frame was blank). Value: regret, frame + 1 of the space before.
-        let mut now: HashMap<u32, (f32, u32), Fast> = HashMap::default();
-        let mut next: HashMap<u32, (f32, u32), Fast> = HashMap::default();
+        // State: node * 2 + (last frame was blank). Value: regret, frame + 1 of the space before, regret before the last word.
+        let mut now: HashMap<u32, (f32, u32, f32), Fast> = HashMap::default();
+        let mut next: HashMap<u32, (f32, u32, f32), Fast> = HashMap::default();
         let mut found: HashMap<(u32, u32), (f32, u32), Fast> = HashMap::default();
-        now.insert(1, (0.0, 0));
+        now.insert(1, (0.0, 0, 0.0));
         let mut fresh = Vec::new();
         for (t, cost) in costs.iter().enumerate() {
             let mut soft = *cost;
@@ -201,33 +246,37 @@ impl Lexicon {
             soft[RAW_BLANK] = cost[RAW_BLANK].min(cost[SPACE] + self.limits.gap).min(cost[SOFT] + self.limits.skip);
             next.clear();
             fresh.clear();
-            let mut relax = |next: &mut HashMap<u32, (f32, u32), Fast>, state: u32, value: (f32, u32)| {
+            let mut relax = |next: &mut HashMap<u32, (f32, u32, f32), Fast>, state: u32, value: (f32, u32, f32)| {
                 let node = state / 2;
                 if node != 0 && value.0 > self.nodes[node as usize].cap { return; }
-                let old = next.entry(state).or_insert((FAR, 0));
+                let old = next.entry(state).or_insert((FAR, 0, 0.0));
                 if value.0 < old.0 { *old = value; fresh.push(state); }
             };
-            for (&state, &(score, from)) in &now {
+            for (&state, &(score, from, word)) in &now {
                 let node = state / 2;
                 let blank = state & 1 == 1;
                 let own = &self.nodes[node as usize];
-                if own.phrase != NONE {
+                let clear = self.clear(node, score - word);
+                if own.phrase != NONE && clear {
                     let total = score + cost[SPACE];
                     if total < self.limit(own.phrase) {
                         let best = found.entry((own.phrase, from)).or_insert((FAR, 0));
                         if total < best.0 { *best = (total, t as u32 + 1); }
                     }
                 }
-                relax(&mut next, node * 2 + 1, (score + if node == 0 { cost[RAW_BLANK] } else { soft[RAW_BLANK] }, from));
-                if node != 0 && !blank { relax(&mut next, state, (score + soft[own.token as usize], from)); }
+                relax(&mut next, node * 2 + 1, (score + if node == 0 { cost[RAW_BLANK] } else { soft[RAW_BLANK] }, from, word));
+                if node != 0 && !blank { relax(&mut next, state, (score + soft[own.token as usize], from, word)); }
                 for child in self.children(node) {
                     let k = self.nodes[child as usize].token;
-                    if k as usize == SPACE || blank || node == 0 || k != own.token {
-                        relax(&mut next, child * 2, (score + if k as usize == SPACE { cost[SPACE] } else { soft[k as usize] }, from));
+                    if k as usize == SPACE {
+                        let score = score + cost[SPACE];
+                        if clear { relax(&mut next, child * 2, (score, from, score)); }
+                    } else if blank || node == 0 || k != own.token {
+                        relax(&mut next, child * 2, (score + soft[k as usize], from, word));
                     }
                 }
             }
-            relax(&mut next, 0, (cost[SPACE], t as u32 + 1));
+            relax(&mut next, 0, (cost[SPACE], t as u32 + 1, cost[SPACE]));
             // A name may lose a soft sign, a weak letter, one of two equal letters or the gap between its words.
             let mut i = 0;
             while i < fresh.len() {
@@ -235,7 +284,7 @@ impl Lexicon {
                 i += 1;
                 let node = state / 2;
                 if node == 0 { continue; }
-                let (score, from) = next[&state];
+                let (score, from, word) = next[&state];
                 for child in self.children(node) {
                     let k = self.nodes[child as usize].token;
                     let penalty = if matches!(RAW[k as usize], 'ь' | 'ъ') { self.limits.skip }
@@ -244,18 +293,20 @@ impl Lexicon {
                         else if LOST.contains(RAW[k as usize]) { self.limits.lost }
                         else { continue };
                     let target = if k == self.nodes[node as usize].token { child * 2 + (state & 1) } else { child * 2 + 1 };
-                    let value = (score + penalty, from);
+                    let gap = k as usize == SPACE;
+                    if gap && !self.clear(node, score - word) { continue; }
+                    let value = (score + penalty, from, if gap { score + penalty } else { word });
                     if value.0 <= self.nodes[child as usize].cap {
-                        let old = next.entry(target).or_insert((FAR, 0));
+                        let old = next.entry(target).or_insert((FAR, 0, 0.0));
                         if value.0 < old.0 { *old = value; fresh.push(target); }
                     }
                 }
             }
             std::mem::swap(&mut now, &mut next);
         }
-        for (&state, &(score, from)) in &now {
+        for (&state, &(score, from, word)) in &now {
             let phrase = self.nodes[state as usize / 2].phrase;
-            if phrase != NONE && score < self.limit(phrase) {
+            if phrase != NONE && score < self.limit(phrase) && self.clear(state / 2, score - word) {
                 let best = found.entry((phrase, from)).or_insert((FAR, 0));
                 if score < best.0 { *best = (score, costs.len() as u32 + 1); }
             }
@@ -309,12 +360,17 @@ impl Lexicon {
         // The best letters of every frame are right most of the time. Frequent words settle the rest.
         let mut raw = Vec::new();
         let mut from = 0;
-        for (to, next) in picks.iter().map(|p| (p.1.saturating_sub(1), p.2)).chain([(costs.len(), 0)]) {
+        let mut before = 0;
+        for (to, next, phrase) in picks.iter().map(|p| (p.1.saturating_sub(1), p.2, Some(p.0))).chain([(costs.len(), 0, None)]) {
             if to > from {
-                let found = beam::decode(Words::get(), &costs[from..to], from, !self.cyrillic, self.limits.words);
+                let found = beam::decode(Words::get(), &costs[from..to], from, before, !self.cyrillic, self.limits.words);
                 raw.extend(words(found.into_iter().map(|(k, t)| (RAW[k as usize], t))));
             }
             from = next;
+            before = phrase.map_or(0, |p| {
+                let last = self.phrases[p as usize].letters.rsplit(' ').next().unwrap_or("");
+                Words::get().node(&last.chars().map(token).collect::<Vec<_>>())
+            });
         }
         for &(p, a, b) in &picks {
             let phrase = &self.phrases[p as usize];
@@ -591,6 +647,29 @@ mod tests {
     fn cards_of_the_current_game_need_less() {
         assert_eq!(text("\tРивендер", "без ревинтир тут", "без ревинтир тут"), "Без ревинтир тут");
         assert_eq!(text("\t\t\tРивендер", "без ревинтир тут", "без ревинтир тут"), "Без Ривендер тут");
+    }
+
+    #[test]
+    fn a_long_name_does_not_swallow_a_short_word() {
+        // «Хрономальная таверна» used to become «Хрономальная длань верна».
+        let hint = "\t\t\tХрономальная длань\n\t\t\tХрономальная гниль";
+        assert_eq!(text(hint, "вот хрономальная гиря тут", "вот хрономальная гиря т"), "Вот хрономальная гиря тут");
+        assert_eq!(text(hint, "вот хрономальная тлань тут", "вот хрономальная тлань т"), "Вот Хрономальная длань тут");
+    }
+
+    #[test]
+    fn an_abbreviation_is_heard_by_its_letters() {
+        assert_eq!(text("ОТК=отэка", "колода отека тут", "колода отека тут"), "Колода ОТК тут");
+    }
+
+    #[test]
+    fn a_word_follows_the_previous_one() {
+        let words = Words::get();
+        let node = |w: &str| words.node(&w.chars().map(token).collect::<Vec<_>>());
+        assert!(words.after(node("боевой"), node("клич")) > words.frequency(node("клич")).unwrap());
+        assert_eq!(words.after(node("клич"), node("новый")), 0.0);
+        assert_eq!(text("", "вот новый клю|ич", "вот новый ключ"), "Вот новый ключ");
+        assert_eq!(text("", "вот боевой клю|ич", "вот боевой ключ"), "Вот боевой клич");
     }
 
     #[test]
