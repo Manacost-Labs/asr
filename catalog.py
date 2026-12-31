@@ -67,7 +67,7 @@ def spoken_forms(category=None):
     with gzip.open(ROOT / "data/forms.json.gz", "rt", encoding="utf-8") as f:
         items = json.load(f)
     bit = 1 if category == "battlegrounds" else 3
-    tier = ("\t", "\t\t", "")
+    tier = ("\t", "\t\t", "", "\t\t\t", "\t\t\t\t")
     return "\n".join(tier[kind] + form + "\t" * declined for form, mask, kind, declined in items if mask & bit)
 
 

@@ -83,9 +83,13 @@ class DesktopTests(unittest.TestCase):
         self.assertGreater(len(full), 60000)
         self.assertGreater(len(bg), 15000)
         for hints in (full, bg):
-            self.assertIn("\tБранна Бронзоборода\t", hints)
+            self.assertIn("\tБранна Бронзоборода\t", ["\t" + h.lstrip("\t") for h in hints])
             self.assertIn("не апаем", hints)
-        self.assertIn("\tМорского великана\t", [h.replace("\t\t", "\t", 1) for h in full])
+        # Cards of the current game are marked, their short names are added.
+        self.assertGreater(sum(h.startswith("\t\t\t") for h in bg), 1000)
+        self.assertGreater(sum(h.startswith("\t\t\t") and " " not in h for h in bg), 300)
+        self.assertLess(max(len(h) - len(h.lstrip("\t")) for h in full), 5)
+        self.assertIn("\tМорского великана\t", ["\t" + h.lstrip("\t") for h in full])
         self.assertLess(len("\n".join(full).encode()), 8 << 20)
         self.assertEqual(phrases("Без подсказок", "Бранн", forms=True), b"")
 

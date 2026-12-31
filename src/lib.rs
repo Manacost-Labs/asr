@@ -10,7 +10,7 @@ mod graph;
 mod validate;
 #[cfg(all(target_os="macos",target_arch="aarch64"))]
 mod gpu;
-pub mod giga;
+pub mod giga; pub mod beam;
 pub mod live;
 pub mod spot;
 use tinyasr::{Event, Models, Options, Session, Word};

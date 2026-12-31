@@ -4,30 +4,34 @@
 //! unconstrained letters over the same frames. Every phrase has a regret budget. Nothing is
 //! replaced by similarity of the written words alone.
 use crate::giga::{E2E, E2E_BLANK, HOP, Heads, RAW, RAW_BLANK};
+use crate::beam::{self, Weights};
 use std::collections::HashMap;
 
 const NONE: u32 = u32::MAX;
-const SPACE: usize = 0;
+pub const SPACE: usize = 0;
 const SOFT: usize = 56;
 /// Latin columns of the raw head, apostrophe included.
-const LATIN: std::ops::Range<usize> = 1..28;
+pub const LATIN: std::ops::Range<usize> = 1..28;
 const FAR: f32 = 1e9;
 
 /// Regret budgets in nats, by phrase tier: curated and personal phrases, invented names,
 /// names made of dictionary words.
 #[derive(Clone, Copy, Debug)]
-pub struct Limits { pub base: [f32; 3], pub letter: [f32; 3], pub top: [f32; 3], pub single: f32, pub strange: [f32; 3], pub vowel: f32, pub voice: f32, pub skip: f32, pub double: f32, pub gap: f32, pub free: [f32; 3], pub declined: f32, pub real: f32 }
+pub struct Limits { pub base: [f32; 5], pub letter: [f32; 5], pub top: [f32; 5], pub single: f32, pub strange: [f32; 5], pub vowel: f32, pub voice: f32, pub skip: f32, pub double: f32, pub gap: f32, pub free: [f32; 5], pub declined: f32, pub real: f32, pub words: Weights }
 
 impl Default for Limits {
     fn default() -> Self {
         // Chosen on one half of the evaluation phrases, checked on the other and on a blind set.
         Self {
-            base: [1.0, 0.2, 0.0], letter: [1.1, 1.3, 0.6], top: [22.0, 22.0, 7.0], free: [3.5, 5.0, 5.0],
-            strange: [2.3, 3.0, 1.0], single: 0.0, declined: 2.0,
-            vowel: 0.8, voice: 5.0, skip: 2.5, double: 1.5, gap: 1.0, real: 1.0,
+            base: [1.0, 0.2, 0.0, 1.5, 3.0], letter: [1.1, 1.3, 0.6, 1.5, 1.0], top: [22.0, 22.0, 7.0, 22.0, 12.0], free: [3.5, 5.0, 5.0, 4.0, 5.0],
+            strange: [2.3, 3.0, 1.0, 3.0, 3.0], single: 0.0, declined: 2.0,
+            vowel: 0.8, voice: 5.0, skip: 2.5, double: 1.5, gap: 1.0, real: 1.0, words: Weights { known: 4.2, common: 0.7, unknown: 5.0, letter: 5.0, width: 8 },
         }
     }
 }
+
+/// Costs of one frame.
+pub type Row = [f32; RAW_BLANK + 1];
 
 struct Node { token: u8, first: u32, count: u32, phrase: u32, cap: f32 }
 struct Phrase { text: String, letters: String, budget: f32, strange: f32, plain: bool, curated: bool }
@@ -54,27 +58,88 @@ pub fn letters(text: &str) -> Option<String> {
     (out.chars().count() >= 3).then_some(out)
 }
 
-/// Bloom filter of ordinary Russian words, see tools/build_forms.py.
+/// Ordinary Russian words with their frequency, see tools/build_forms.py.
 static WORDS: &[u8] = include_bytes!("../data/words_ru.bin");
+pub struct Words { nodes: Vec<Node> }
+
+impl Words {
+    pub fn get() -> &'static Self {
+        static READY: std::sync::OnceLock<Words> = std::sync::OnceLock::new();
+        READY.get_or_init(|| {
+            let mut entries: Vec<(Vec<u8>, u32)> = Vec::new();
+            let mut word: Vec<u8> = Vec::new();
+            let first = token('а');
+            let mut at = 0;
+            while at < WORDS.len() {
+                word.truncate(WORDS[at] as usize);
+                at += 1;
+                while WORDS[at] < 128 { word.push(WORDS[at] - 1); at += 1; }
+                entries.push((word.iter().map(|l| l + first).collect(), WORDS[at] as u32 - 128));
+                at += 1;
+            }
+            entries.sort();
+            Self { nodes: trie(&entries, |_| 0.0) }
+        })
+    }
+
+    pub fn step(&self, node: u32, token: u8) -> Option<u32> {
+        children(&self.nodes, node).find(|&i| self.nodes[i as usize].token == token)
+    }
+
+    /// Decimal orders above the rarest words, nothing for a part of a word.
+    pub fn frequency(&self, node: u32) -> Option<f32> {
+        let n = self.nodes[node as usize].phrase;
+        (n != NONE).then_some(n as f32 / 10.0)
+    }
+}
 
 fn ordinary(word: &str) -> bool {
-    let h = word.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
-    let (a, b) = (h & 0xffff_ffff, h >> 32 | 1);
-    (0..7).all(|i| { let at = (a + i * b) as usize % (WORDS.len() * 8); WORDS[at >> 3] >> (at & 7) & 1 == 1 })
+    let words = Words::get();
+    let mut node = 0;
+    for c in word.chars() {
+        let Some(next) = RAW.iter().position(|&r| r == c).and_then(|k| words.step(node, k as u8)) else { return false };
+        node = next;
+    }
+    words.frequency(node).is_some()
+}
+
+/// Breadth first, so that the children of a node are adjacent. `entries` are sorted.
+fn trie(entries: &[(Vec<u8>, u32)], limit: impl Fn(u32) -> f32) -> Vec<Node> {
+    let mut nodes = vec![Node { token: SPACE as u8, first: 0, count: 0, phrase: NONE, cap: 0.0 }];
+    let mut queue = std::collections::VecDeque::from([(0usize, 0..entries.len(), 0usize)]);
+    while let Some((node, range, depth)) = queue.pop_front() {
+        let mut at = range.start;
+        if at < range.end && entries[at].0.len() == depth { nodes[node].phrase = entries[at].1; at += 1; }
+        nodes[node].first = nodes.len() as u32;
+        while at < range.end {
+            let next = entries[at].0[depth];
+            let end = at + entries[at..range.end].partition_point(|s| s.0[depth] == next);
+            queue.push_back((nodes.len(), at..end, depth + 1));
+            nodes.push(Node { token: next, first: 0, count: 0, phrase: NONE, cap: 0.0 });
+            nodes[node].count += 1;
+            at = end;
+        }
+    }
+    for i in (0..nodes.len()).rev() {
+        let own = if nodes[i].phrase == NONE { 0.0 } else { limit(nodes[i].phrase) };
+        let (a, b) = (nodes[i].first as usize, nodes[i].count as usize);
+        nodes[i].cap = nodes[a..a + b].iter().fold(own, |m, n| m.max(n.cap));
+    }
+    nodes
 }
 
 fn token(c: char) -> u8 { RAW.iter().position(|&r| r == c).expect("letters() keeps known characters") as u8 }
 
 impl Lexicon {
     /// One phrase per line. A leading tab marks a card name, two tabs mark a name of common words,
-    /// a trailing tab marks its declined form.
+    /// three and four are the same for cards of the current game. A trailing tab marks a declined form.
     pub fn new(hints: &str, limits: Limits) -> Self {
         let mut entries: HashMap<Vec<u8>, u32> = HashMap::new();
         let mut phrases = Vec::new();
         let mut cyrillic = false;
         let mut accepted = 0;
         for line in hints.lines().filter(|l| !l.trim().is_empty()) {
-            let tier = line.bytes().take_while(|&b| b == b'\t').count().min(2);
+            let tier = line.bytes().take_while(|&b| b == b'\t').count().min(4);
             cyrillic |= tier > 0;
             accepted += 1;
             let text = line.trim();
@@ -84,37 +149,18 @@ impl Lexicon {
             if sequence.windows(3).any(|w| w[0] == w[1] && w[1] == w[2]) { continue; }
             // Short words are easy to hear anywhere. The first letters earn nothing.
             let n = (sequence.len() as f32 - limits.free[tier]).max(0.0);
-            let budget = if tier == 2 && !plain.contains(' ') { limits.single }
+            let common = tier == 2 || tier == 4;
+            let budget = if common && !plain.contains(' ') { limits.single }
                 else { (limits.base[tier] + limits.letter[tier] * n).min(limits.top[tier]) } - if line.ends_with('\t') { limits.declined } else { 0.0 };
             let strange = if budget <= limits.single { 0.0 } else { limits.strange[tier] };
             entries.entry(sequence).or_insert_with(|| {
-                phrases.push(Phrase { text: text.to_string(), letters: plain, plain: tier == 2, curated: tier == 0, budget, strange });
+                phrases.push(Phrase { text: text.to_string(), letters: plain, plain: common, curated: tier == 0, budget, strange });
                 phrases.len() as u32 - 1
             });
         }
         let mut sorted: Vec<_> = entries.into_iter().collect();
         sorted.sort();
-        let mut nodes = vec![Node { token: SPACE as u8, first: 0, count: 0, phrase: NONE, cap: 0.0 }];
-        // Breadth first, so that the children of a node are adjacent.
-        let mut queue = std::collections::VecDeque::from([(0usize, 0..sorted.len(), 0usize)]);
-        while let Some((node, range, depth)) = queue.pop_front() {
-            let mut at = range.start;
-            if at < range.end && sorted[at].0.len() == depth { nodes[node].phrase = sorted[at].1; at += 1; }
-            nodes[node].first = nodes.len() as u32;
-            while at < range.end {
-                let next = sorted[at].0[depth];
-                let end = at + sorted[at..range.end].partition_point(|s| s.0[depth] == next);
-                queue.push_back((nodes.len(), at..end, depth + 1));
-                nodes.push(Node { token: next, first: 0, count: 0, phrase: NONE, cap: 0.0 });
-                nodes[node].count += 1;
-                at = end;
-            }
-        }
-        for i in (0..nodes.len()).rev() {
-            let own = phrases.get(nodes[i].phrase as usize).map_or(0.0, |p: &Phrase| p.budget + p.strange);
-            let (a, b) = (nodes[i].first as usize, nodes[i].count as usize);
-            nodes[i].cap = nodes[a..a + b].iter().fold(own, |m, n| m.max(n.cap));
-        }
+        let nodes = trie(&sorted, |p| { let p: &Phrase = &phrases[p as usize]; p.budget + p.strange });
         Self { nodes, phrases, limits, accepted, cyrillic }
     }
 
@@ -124,12 +170,11 @@ impl Lexicon {
     }
 
     fn children(&self, node: u32) -> std::ops::Range<u32> {
-        let n = &self.nodes[node as usize];
-        n.first..n.first + n.count
+        children(&self.nodes, node)
     }
 
     /// Cost of every raw column per frame against the best allowed one, before confusions.
-    fn costs(&self, heads: &Heads) -> Vec<[f32; RAW_BLANK + 1]> {
+    fn costs(&self, heads: &Heads) -> Vec<Row> {
         heads.raw.chunks_exact(RAW_BLANK + 1).map(|row| {
             let best = row.iter().enumerate().filter(|(i, _)| !self.cyrillic || !LATIN.contains(i))
                 .fold(f32::MIN, |m, (_, &v)| m.max(v));
@@ -138,7 +183,7 @@ impl Lexicon {
     }
 
     /// Non-overlapping phrases `(phrase, space before, space after)` with the largest total margin.
-    fn find(&self, costs: &[[f32; RAW_BLANK + 1]], chars: &[(char, usize)]) -> Vec<(u32, usize, usize)> {
+    fn find(&self, costs: &[Row], chars: &[(char, usize)]) -> Vec<(u32, usize, usize)> {
         if self.phrases.is_empty() { return Vec::new(); }
         let sounds = confusions(self.limits);
         // State: node * 2 + (last frame was blank). Value: regret, frame + 1 of the space before.
@@ -258,7 +303,16 @@ impl Lexicon {
             last = k;
         }
         let picks = self.find(&costs, &chars);
-        let mut raw = words(chars.iter().copied().filter(|&(_, t)| !picks.iter().any(|p| t + 1 > p.1 && t + 1 < p.2)));
+        // The best letters of every frame are right most of the time. Frequent words settle the rest.
+        let mut raw = Vec::new();
+        let mut from = 0;
+        for (to, next) in picks.iter().map(|p| (p.1.saturating_sub(1), p.2)).chain([(costs.len(), 0)]) {
+            if to > from {
+                let found = beam::decode(Words::get(), &costs[from..to], from, !self.cyrillic, self.limits.words);
+                raw.extend(words(found.into_iter().map(|(k, t)| (RAW[k as usize], t))));
+            }
+            from = next;
+        }
         for &(p, a, b) in &picks {
             let phrase = &self.phrases[p as usize];
             // Frames of the replaced letters, for alignment with the punctuation head.
@@ -310,6 +364,11 @@ fn another_word(heard: &str, phrase: &Phrase) -> bool {
         && heard.split(' ').zip(phrase.letters.split(' ')).all(|(h, p)| h == p || ordinary(h) && same(h, p) >= 3.max(p.chars().count().saturating_sub(3)))
 }
 
+fn children(nodes: &[Node], node: u32) -> std::ops::Range<u32> {
+    let n = &nodes[node as usize];
+    n.first..n.first + n.count
+}
+
 fn inside_text(chars: &[(char, usize)], a: usize, b: usize) -> String {
     let s: String = chars.iter().filter(|&&(_, t)| t + 1 > a && t + 1 < b).map(|x| x.0).collect();
     s.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -351,7 +410,7 @@ fn upper(text: &str) -> String {
 }
 
 /// Latin spellings kept even when card names switch recognition to Cyrillic.
-const LATIN_WORDS: &[&str] = &["youtube", "twitch", "discord", "telegram", "google", "steam", "obs", "blizzard", "hearthstone",
+pub const LATIN_WORDS: &[&str] = &["youtube", "twitch", "discord", "telegram", "google", "steam", "obs", "blizzard", "hearthstone",
     "battlenet", "reddit", "tiktok", "boosty", "windows", "iphone", "android", "hsreplay", "firestone"];
 
 /// Words come from `raw`, their case, ё, punctuation and long numbers from `rich`.
@@ -453,8 +512,8 @@ pub const SECOND: usize = 16_000 / HOP;
 
 /// FxHash. The keys are small integers and the maps live for one utterance.
 #[derive(Default, Clone, Copy)]
-struct Fx(u64);
-type Fast = std::hash::BuildHasherDefault<Fx>;
+pub struct Fx(u64);
+pub type Fast = std::hash::BuildHasherDefault<Fx>;
 impl std::hash::Hasher for Fx {
     fn finish(&self) -> u64 { self.0 }
     fn write(&mut self, bytes: &[u8]) { for &b in bytes { self.write_u32(b as u32); } }
@@ -519,8 +578,23 @@ mod tests {
         let mut unsure = heads("вот механостадмиран", "вот механ");
         for t in 14..unsure.frames { unsure.raw[t * (RAW_BLANK + 1) + RAW_BLANK] = -0.2; }
         let mut out = String::new();
-        append(&mut out, &Lexicon::new("мехи", Limits::default()).decode(&unsure));
+        let greedy = Weights { known: 0.0, common: 0.0, unknown: 0.0, letter: 5.0, width: 1 };
+        append(&mut out, &Lexicon::new("мехи", Limits { words: greedy, ..Limits::default() }).decode(&unsure));
         assert_eq!(out, "Вот механостадмиран");
+    }
+
+    #[test]
+    fn cards_of_the_current_game_need_less() {
+        assert_eq!(text("\tРивендер", "без ревинтир тут", "без ревинтир тут"), "Без ревинтир тут");
+        assert_eq!(text("\t\t\tРивендер", "без ревинтир тут", "без ревинтир тут"), "Без Ривендер тут");
+    }
+
+    #[test]
+    fn frequent_words_settle_what_the_sound_does_not() {
+        assert_eq!(text("", "это ка|онец", "это канец"), "Это конец");
+        // An unknown word stays when it is heard well, double letters too.
+        assert_eq!(text("", "это канец", "это канец"), "Это канец");
+        assert_eq!(text("", "вот ванна зелибоба", "вот вана зелибоб"), "Вот ванна зелибоба");
     }
 
     #[test]
