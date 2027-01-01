@@ -85,6 +85,10 @@ class DesktopTests(unittest.TestCase):
         for hints in (full, bg):
             self.assertIn("\tБранна Бронзоборода\t", ["\t" + h.lstrip("\t") for h in hints])
             self.assertIn("не апаем", hints)
+            # Mechanics are not cards, they come from the strings of the game.
+            self.assertIn("хрономальная таверна", [h.strip() for h in hints])
+            self.assertIn("хронума", [h.strip() for h in hints])
+            self.assertIn("ОТК=отэка", hints)
         # Cards of the current game are marked, their short names are added.
         self.assertGreater(sum(h.startswith("\t\t\t") for h in bg), 1000)
         self.assertGreater(sum(h.startswith("\t\t\t") and " " not in h for h in bg), 300)

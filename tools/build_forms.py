@@ -1,10 +1,13 @@
-"""Build data/forms.json.gz and data/words_ru.bin for the acoustic phrase search.
+"""Build data/forms.json.gz, data/words_ru.bin and data/pairs_ru.bin for the acoustic phrase search.
 
 Development only. Needs pymorphy3 (OpenCorpora dictionary) and wordfreq.
-Usage: python tools/build_forms.py CARDS.json
-with https://api.hearthstonejson.com/v1/latest/ruRU/cards.json, which marks the cards of the current game.
+Usage: python tools/build_forms.py CARDS.json STRINGS TEXTS
+CARDS.json is https://api.hearthstonejson.com/v1/latest/ruRU/cards.json, which marks the cards of the current game.
+STRINGS is the folder Strings/ruRU of https://github.com/HearthSim/hsdata with the names of the game mechanics.
+TEXTS is a folder of guides in Russian, *.md or *.txt. Only counts of words and of pairs of words are kept.
 """
 
+import collections
 import gzip
 import json
 import math
@@ -30,6 +33,8 @@ NAMES = {"Name", "Surn", "Patr", "Geox", "Orgn", "Trad"}
 WORD = re.compile(r"[А-Яа-яЁё]+")
 HARD = re.compile(r"[А-ЯЁ][а-яё]*[бвгджзклмнпрстфхцчшщ]")
 morph = pymorphy3.MorphAnalyzer()
+# Rarer words are not in the dictionary.
+RARE = 3e-8
 
 
 class Invented:
@@ -132,13 +137,16 @@ VERBS = """апать апнуть дайвить дайвнуть роллит�
 забаффать пробаффать дебаффать нерфить понерфить скейлить заскейлить скейлиться грейдить грейдиться грейднуть грейднуться
 топдекнуть хайроллить лоуроллить контрить законтрить дропать дропнуть стакать застакать спамить сейвить засейвить
 раскопать тильтовать хилить похилить агрить сапортить мулиганить муллиганить апаться апнуться проапать триплить затриплить
-чекать чекнуть скипать скипнуть пикать пикнуть свапать свапнуть фармить стримить""".split()
+чекать чекнуть скипать скипнуть пикать пикнуть свапать свапнуть фармить стримить крафтить скрафтить заспамить
+залеталить засноуболлить сетапить засетапить разбаффать топдекать синергировать""".split()
 NOUNS = """ролл реролл тир триплет бафф дебафф нерф скейл скейлинг билд композиция мурлок элементаль наг нага квилбор
 свинобраз мех таунт клив топдек муллиган летал дискавер спелл спеллкрафт миньон легендарка ремувал винрейт архетип
 мидгейм лейтгейм эрлигейм лобби тильт хайролл лоуролл токен аксессуар аномалия ладдер дека комбо контроль агро темпо
 мидрендж хрип перерождение провокация самоцвет раскопка таверна рекрут абилка статы хилка дроп стак грейд фриз дайв
 контрпик патч ротация мета лоутир хайтир топ-четыре ап анлак матчап мисплей мисклик миррор комбек винстрик лузстрик
-бурст бёрн тутор раш чардж бустер стрим ивент баттлпасс контрплей аутплей тринкет бадди пивот""".split()
+бурст бёрн тутор раш чардж бустер стрим ивент баттлпасс контрплей аутплей тринкет бадди пивот добор размен юнит
+синергия финишер хант прист локк андед зоолок хэндлок квестлайн декбилдинг заспам мидрейндж эпик фатиг сетап тайминг
+хэндбафф баффер эволв резурект миракл рандом борд свинг таймварп хрономалка гиперролл""".split()
 FIXED = """ап таверны|апать таверну|на муллигане|топ один|топ четыре|топ восемь|кровавый самоцвет|кровавые самоцветы
 кровавых самоцветов|боевой клич|боевые кличи|боевых кличей|предсмертный хрип|предсмертные хрипы|предсмертных хрипов|предсмертным хрипом
 божественный щит|божественным щитом|божественного щита|божественные щиты|дайвить на шестой тир|дайвить на пятый тир|дайвить на пятёрку
@@ -146,7 +154,16 @@ FIXED = """ап таверны|апать таверну|на муллигане
 баффать существ|баффать мурлоков|баффать драконов|баффаем мурлоков|баффаем драконов|баффаем стол|на последнем ролле|на роллах
 через элементалей|через мурлоков|через мехов|через драконов|через демонов|через пиратов|через зверей|через нежить|через наг
 через квилборов|бармен Боб|бармена Боба|у Боба|вольный формат|вольном формате|стандартный формат|в стандарте|сила героя|силу героя|велью
-катка|катки|катке|катку|каткой|катках"""
+катка|катки|катке|катку|каткой|катках|фейс хант|фейс ханта|шадоу прист|шадоу приста|холи паладин|рамп друид|рамп друида
+спелл друид|спелл маг|миракл разбойник|бист хант|бист ханта|андед прист|андед приста|тир лист|тир листа|тир листе|топ меты|в дуо|у наг|на нагах"""
+# Abbreviations are read by the names of their letters.
+SPOKEN = {"ОТК": "отэка", "АоЕ": "аоэ", "ДХ": "дэха", "СПД": "эспэдэ", "ммр": "эмэмэр", "хп": "хэпэ"}
+# Mechanics that players name differently from the game. The official names come from its strings.
+TERMS = """хрономальный|хронум|хрономальная таверна|малая хрономалия|большая хрономалия|ключевая хрономалия|первая хрономалия|вторая хрономалия
+хрономальная карта|хрономальные карты|хрономальное существо|хрономальные существа|хрономальное заклинание|хрономальные заклинания
+большой аксессуар|малый аксессуар|большие аксессуары|малые аксессуары|лавка аксессуаров|заклинание таверны|заклинания таверны
+уровень таверны|улучшение таверны|обновление таверны|темный дар|темные дары|бонусное свойство|бонусные свойства|сила героя
+компаньон героя|серия заклинаний|конец хода|начало хода|цепочка заданий"""
 
 
 def conjugated(verb):
@@ -179,13 +196,68 @@ def slang():
 
 
 def ordinary():
-    """Known words with their frequency class, tenths of a decimal order above the threshold."""
+    """Known words of the language with their frequency."""
     found = {}
     for w, f in wordfreq.get_frequency_dict("ru", wordlist="large").items():
-        if f >= 3e-8 and re.fullmatch("[а-яё]+", w) and morph.word_is_known(w):
+        if f >= RARE and re.fullmatch("[а-яё]+", w) and morph.word_is_known(w):
             w = w.replace("ё", "е")
-            found[w] = max(found.get(w, 0), min(127, round(10 * math.log10(f / 3e-8))))
+            found[w] = max(found.get(w, 0), f)
     return found
+
+
+def strings(folder):
+    """Texts of the game by their key."""
+    found = {}
+    for path in sorted(Path(folder).glob("*.txt")):
+        if "AUDIO" not in path.name and "CREDITS" not in path.name:
+            rows = (line.split("\t") for line in path.read_text(encoding="utf-8-sig").splitlines())
+            found |= {row[0]: row[1] for row in rows if len(row) > 1}
+    return found
+
+
+def sentences(text):
+    """Unbroken runs of Russian words."""
+    text = re.sub(r"<[^>]+>|\[x\]|[$#\u00ad]|\\n", " ", text.lower().replace("ё", "е"))
+    for part in re.split(r"[^а-я \n\xa0-]+", text):
+        if words := re.findall("[а-я]+", part):
+            yield words
+
+
+def guides(folder):
+    for path in sorted(p for p in Path(folder).iterdir() if p.suffix in (".md", ".txt")):
+        text = re.sub(r"\A---\n.*?\n---\n", "", path.read_text(encoding="utf-8"), flags=re.S)
+        # Lines of a printed page: a divided word, then a sentence that goes on.
+        yield from re.sub(r"\n(?=[а-яё])", " ", re.sub(r"([а-яё])-\s*\n([а-яё])", r"\1\2", text)).split("\n")
+
+
+def vocabulary(general, game, texts):
+    """Frequency classes of words, and of words after another word, in the speech of players."""
+    pairs, before, seen = collections.Counter(), collections.Counter(), collections.Counter()
+    for source, weight, enough in ((game, 0.5, 3), (texts, 1, 4)):
+        own = collections.Counter()
+        for words in (w for text in source for w in sentences(text)):
+            own.update(words)
+            for pair in zip(["", *words], words):
+                pairs[pair] += weight
+                before[pair[0]] += weight
+        for w, n in own.items():
+            # A word that no dictionary has may be a misprint.
+            seen[w] += n >= enough
+    # «Клич» is frequent only after «боевой», so different neighbours count, not repetitions.
+    count = collections.Counter(b for _, b in pairs)
+    total = count.total()
+    own = {w: n / total for w, n in count.items() if w in general or len(w) > 2 and (seen[w] or morph.word_is_known(w))}
+    words = {w: order(0.8 * general.get(w, 0) + 0.2 * own.get(w, 0)) for w in general.keys() | own.keys()}
+    after = collections.defaultdict(dict)
+    for (a, b), n in pairs.items():
+        if n >= 1 and a in own and b in own and (f := order((n - 0.6) / before[a] / 2)) > words[b] + 2:
+            after[a][b] = f
+    return words, after
+
+
+def order(f):
+    """Frequency class, tenths of a decimal order above the threshold."""
+    return min(127, max(0, round(10 * math.log10(max(f, RARE) / RARE))))
 
 
 def packed(words):
@@ -197,6 +269,39 @@ def packed(words):
         out += bytes([n, *(ord(c) - ord("а") + 1 for c in w[n:]), 128 + words[w]])
         last = w
     return bytes(out)
+
+
+def packed_pairs(words, after):
+    """See PAIRS in src/spot.rs."""
+    place = {w: i for i, w in enumerate(sorted(words))}
+    out = bytearray()
+
+    def number(n):
+        while n > 127:
+            out.append(n & 127 | 128)
+            n >>= 7
+        out.append(n)
+
+    number(len(after))
+    first = 0
+    for a in sorted(after):
+        number(place[a] - first)
+        number(len(after[a]))
+        first, second = place[a], 0
+        for b in sorted(after[a]):
+            number(place[b] - second)
+            number(after[a][b])
+            second = place[b]
+    return bytes(out)
+
+
+def mechanics(texts):
+    """Official names of keywords and sets, and what players make of them."""
+    yield from (t for line in TERMS.splitlines() for t in line.split("|"))
+    for key, text in texts.items():
+        keyword = re.fullmatch("GLOBAL_KEYWORD_[A-Z0-9_]+", key) and not key.endswith("_TEXT")
+        if (keyword or key.startswith("GLOBAL_CARD_SET_")) and re.fullmatch("[А-ЯЁ][а-яё]+(?: [А-ЯЁа-яё]+){0,3}", text):
+            yield text.lower() if keyword else text
 
 
 def current(path):
@@ -250,6 +355,17 @@ def main():
                 int(form != name and inflected),
             ]
     common_words = ordinary()
+    texts = strings(sys.argv[2])
+    for name in dict.fromkeys(mechanics(texts)):
+        # «Хрономалия» is unknown to dictionaries, «боевой раж» is made of ordinary words.
+        kind = int(all(w.lower().replace("ё", "е") in common_words for w in WORD.findall(name)))
+        if kind and " " not in name:
+            continue
+        single = [f.word for f in morph.parse(name)[0].lexeme] if " " not in name and name.islower() else ()
+        for form in dict.fromkeys((name, *(single or declined(name)))):
+            found.setdefault(form, [3, kind, int(form != name)])
+    for text, letters in SPOKEN.items():
+        found[f"{text}={letters}"] = [3, 2, 0]
     for form in slang():
         # Ordinary words are recognised without help. «Дайвите» sounds like «дай Вите».
         if form.replace("ё", "е") not in common_words and form != "дайвите":
@@ -262,9 +378,12 @@ def main():
                 same[0] |= bit
             else:
                 found[form] = [bit, 3, int(i > 0)]
-    bits = packed(common_words)
-    (ROOT / "data/words_ru.bin").write_bytes(bits)
-    print(len(common_words), "ordinary words,", len(bits), "bytes")
+    cards = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    game = sorted({c[k] for c in cards for k in ("name", "text") if k in c} | set(texts.values()))
+    words, after = vocabulary(common_words, game, guides(sys.argv[3]))
+    for name, bits in (("words", packed(words)), ("pairs", packed_pairs(words, after))):
+        (ROOT / f"data/{name}_ru.bin").write_bytes(bits)
+        print(name, len(bits), "bytes")
     data = json.dumps([[k, *v] for k, v in found.items()], ensure_ascii=False, separators=(",", ":")).encode()
     target = ROOT / "data/forms.json.gz"
     target.write_bytes(gzip.compress(data, 9, mtime=0))

@@ -14,6 +14,8 @@ struct Path {
     last: u8,
     /// Node of the unfinished word in the dictionary, 0 between words, `LOST` when there is no such word.
     node: u32,
+    /// Node of the previous word, 0 when it is unknown.
+    before: u32,
     words: f32,
     /// Sound of the paths that end with a blank and with a letter.
     blank: f32,
@@ -32,17 +34,21 @@ impl Path {
     fn sound(&self) -> f32 { add(self.blank, self.letter) }
     fn total(&self) -> f32 { self.sound() + self.words }
     fn finish(&mut self, dictionary: &Words, w: &Weights) {
-        if self.node != 0 && self.node != LOST {
-            self.words -= dictionary.frequency(self.node).map_or(w.unknown, |f| w.known - w.common * f);
-        }
+        if self.node == 0 { return; }
+        self.before = if self.node == LOST { 0 } else {
+            let f = dictionary.frequency(self.node);
+            self.words -= f.map_or(w.unknown, |f| w.known - w.common * f.max(dictionary.after(self.before, self.node)));
+            if f.is_some() { self.node } else { 0 }
+        };
         self.node = 0;
     }
 }
 
-/// Letters with their frames. `costs` are the distances to the best letter of every frame, `start` is the first frame.
-pub fn decode(dictionary: &Words, costs: &[Row], start: usize, latin: bool, w: Weights) -> Vec<(u8, usize)> {
+/// Letters with their frames. `costs` are the distances to the best letter of every frame, `start` is the first frame,
+/// `before` is the node of the word before it.
+pub fn decode(dictionary: &Words, costs: &[Row], start: usize, before: u32, latin: bool, w: Weights) -> Vec<(u8, usize)> {
     let mut arena: Vec<(u32, u8, u32)> = vec![(0, 0, 0)];
-    let mut paths = vec![(0u64, Path { text: 0, last: SPACE as u8, node: 0, words: 0.0, blank: 0.0, letter: NO })];
+    let mut paths = vec![(0u64, Path { text: 0, last: SPACE as u8, node: 0, before, words: 0.0, blank: 0.0, letter: NO })];
     let mut next: HashMap<u64, Path, Fast> = HashMap::default();
     let allowed: Vec<usize> = (0..=RAW_BLANK).filter(|k| latin || !LATIN.contains(k)).collect();
     for (t, cost) in costs.iter().enumerate() {
